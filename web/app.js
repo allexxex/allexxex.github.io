@@ -33,7 +33,7 @@
     const footer = el('div', 'card-footer');
     footer.append(el('span', project.language ? 'language' : '', project.language || 'Repository'));
     if (Number.isFinite(project.stars)) footer.append(el('span', 'card-stat', '☆ ' + new Intl.NumberFormat('zh-CN', { notation: 'compact' }).format(project.stars)));
-    const time = el('time', '', formatDate(project.updatedAt)); if (project.updatedAt) { const date = new Date(project.updatedAt); if (Number.isFinite(date.getTime())) time.dateTime = date.toISOString(); } time.title = '仓库更新时间（北京时间）'; footer.append(time); card.append(footer);
+    const time = el('time', '', '创建 ' + formatDate(project.createdAt)); if (project.createdAt) { const date = new Date(project.createdAt); if (Number.isFinite(date.getTime())) time.dateTime = date.toISOString(); } time.title = '仓库创建时间（北京时间）'; footer.append(time); card.append(footer);
     return card;
   }
   function renderProjects() {

@@ -107,7 +107,7 @@
       fields.append(projectField(id, 'description', '展示介绍', { multiline: true, placeholder: '留空使用 GitHub 仓库介绍', maxLength: 1000 }), projectField(id, 'coverUrl', '封面图片地址', { type: 'url', placeholder: '可选，公开可访问的 HTTPS 图片', maxLength: 2048 }));
       const settings = el('div', 'three-columns'); const visibleLabel = el('label', 'field', '展示方式'); const visible = el('select'); for (const [value, name] of [['auto', '跟随自动规则'], ['show', '显示'], ['hide', '隐藏']]) { const option = el('option', '', name); option.value = value; visible.append(option); } visible.value = projectOverride(id).hidden === true ? 'hide' : projectOverride(id).hidden === false ? 'show' : 'auto'; visible.addEventListener('change', () => editProject(id, 'hidden', visible.value === 'auto' ? undefined : visible.value === 'hide')); visibleLabel.append(visible);
       const featured = el('label', 'inline-checkbox'); const check = el('input'); check.type = 'checkbox'; check.checked = Boolean(projectOverride(id).featured); check.addEventListener('change', () => editProject(id, 'featured', check.checked)); featured.append(check, document.createTextNode('设为精选项目'));
-      settings.append(visibleLabel, projectField(id, 'order', '排序', { type: 'number', placeholder: '默认' }), featured); fields.append(settings); details.append(fields);
+      settings.append(visibleLabel, projectField(id, 'order', '同时间排序', { type: 'number', placeholder: '默认' }), featured); fields.append(settings); details.append(fields);
       projectNodes.set(id, { repo, details, badges }); return details;
     });
     $('repositories').replaceChildren(...nodes); for (const id of projectNodes.keys()) updateRepoSummary(id); filterRepositories();

@@ -161,6 +161,7 @@ export function projectFromRepository(repository, config, owner, releaseState = 
     order: Number.isFinite(override.order) ? override.order : 1000,
     language: safeText(repository.language, '', 80),
     stars: Number.isSafeInteger(repository.stargazers_count) && repository.stargazers_count >= 0 ? repository.stargazers_count : 0,
+    createdAt: Number.isFinite(Date.parse(repository.created_at)) ? new Date(repository.created_at).toISOString() : null,
     updatedAt: Number.isFinite(Date.parse(timestamp)) ? new Date(timestamp).toISOString() : null,
     ...releaseState
   };
@@ -184,7 +185,7 @@ export async function createSiteData(config, {
     const release = config.sync.includeReleases ? await latestRelease(repository, owner, get) : undefined;
     projects.push(projectFromRepository(repository, config, owner, release));
   }
-  projects.sort((a, b) => Number(b.featured) - Number(a.featured) || a.order - b.order || String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')) || a.name.localeCompare(b.name));
+  projects.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')) || a.order - b.order || a.name.localeCompare(b.name));
   const accent = /^#[0-9a-f]{6}$/i.test(config.appearance?.accent || '') ? config.appearance.accent : '#91d6ab';
   return {
     schemaVersion: 1,

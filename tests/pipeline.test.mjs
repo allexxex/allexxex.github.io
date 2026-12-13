@@ -54,7 +54,7 @@ test('deleted or newly private repositories disappear after a complete successfu
   assert.equal(cfg.projects['1'].title, 'Deleted repository title');
 });
 
-test('manual text and ordering survive repository renames and remote changes', async () => {
+test('manual text and tie ordering survive repository renames and remote changes', async () => {
   const cfg = config({ projects: { '7': { title: 'Curated title', description: 'Curated copy', featured: true, order: 2, hidden: false, category: 'VR' }, '8': { featured: true, order: 1 } } });
   const originalConfig = structuredClone(cfg);
   const data = await createSiteData(cfg, { now: '2026-12-13T00:00:00Z', fetchImpl: async () => response([repository(7, { name: 'renamed', description: 'New upstream copy', stargazers_count: 9 }), repository(8)]) });
@@ -64,6 +64,17 @@ test('manual text and ordering survive repository renames and remote changes', a
   assert.equal(data.projects[1].url, 'https://github.com/allexxex/renamed');
   assert.equal(data.projects[1].stars, 9);
   assert.deepEqual(cfg, originalConfig);
+});
+
+test('new repositories precede older featured or recently updated repositories', async () => {
+  const cfg = config({ projects: { '1': { featured: true, order: 0 }, '2': { order: 1000 } } });
+  const data = await createSiteData(cfg, { fetchImpl: async () => response([
+    repository(1, { created_at: '2025-01-01T00:00:00Z', pushed_at: '2026-12-13T00:00:00Z' }),
+    repository(2, { created_at: '2026-12-12T00:00:00Z', pushed_at: '2026-12-12T00:00:00Z' }),
+    repository(3, { created_at: null })
+  ]) });
+  assert.deepEqual(data.projects.map(project => project.id), [2, 1, 3]);
+  assert.equal(data.projects[0].createdAt, '2026-12-12T00:00:00.000Z');
 });
 
 test('missing and unavailable releases are distinct without erasing public projects', async () => {
