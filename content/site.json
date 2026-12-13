@@ -3,7 +3,7 @@
   "profile": {
     "name": "AllExxex",
     "tagline": "Small tools. Better experiences.",
-    "bio": "折腾桌面工具、网络分流与 Web/VR，把日常需求做成顺手的小项目。最近在做自适应分流、云端规则订阅和桌面消息桥接，持续记录实验与迭代。",
+    "bio": "我喜欢把每天遇到的小麻烦做成顺手的工具。最近在做跨设备的自适应分流，让电脑学到的规则也能在手机上用。这里还收集了我做过的桌面应用、消息桥接和 Web/VR 实验。",
     "avatarUrl": "https://avatars.githubusercontent.com/u/90551365?v=4",
     "links": [
       {
@@ -38,9 +38,27 @@
     ]
   },
   "projects": {
+    "1495572086": {
+      "title": "Adaptive Subscription · 自适应订阅",
+      "description": "可自托管的多账户订阅网站。导入原机场订阅，在浏览器里生成 Mihomo 配置，节点和个人规则分别定时更新。也提供 Shadowrocket 远程配置。",
+      "coverUrl": "",
+      "category": "网络工具",
+      "featured": true,
+      "hidden": false,
+      "order": 0
+    },
+    "1495571945": {
+      "title": "Adaptive Rule Manager · 自适应规则管理器",
+      "description": "独立的 Windows 工具。查看每次连接的实际出口，按程序或域名修改、撤销规则，确认哪些规则只在本机生效、哪些可以同步。",
+      "coverUrl": "",
+      "category": "网络工具",
+      "featured": true,
+      "hidden": false,
+      "order": 0
+    },
     "1494778464": {
       "title": "Clash Verge Adaptive",
-      "description": "基于 Clash Verge Rev 与 Mihomo 的自适应分流客户端，持久保存学习结果，并将规则定时发布到 Cloudflare，供 Clash/Mihomo 与 Shadowrocket 订阅更新。当前为预发布版本，云端站点暂为单用户。",
+      "description": "基于 Clash Verge Rev 与修改版 Mihomo 内核的跨平台客户端。在直连和手选节点之间学习分流，默认永久保存结果，可定时上传到个人订阅。",
       "coverUrl": "",
       "category": "网络工具",
       "featured": true,
