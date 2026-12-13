@@ -2,6 +2,13 @@
 
 独立个人网站，使用 GitHub Pages 发布；管理后台运行在 Cloudflare Workers。
 
+- 网站：https://allexxex.github.io/
+- 管理后台：https://allexxex-site-admin.jiaruige27.workers.dev/
+
+使用自己的 GitHub 账号登录后台，即可修改资料、项目展示和同步规则。保存后自动触发网站发布；新公开仓库和 Release 默认每 30 分钟检查一次，也可以点击“立即同步”。Fork、归档及排除名单中的仓库按后台规则过滤。
+
+`worker/wrangler.toml` 是当前部署配置，只含公开标识；密钥已保存在 Cloudflare Secrets。修改后台代码后，在仓库根目录执行 `npx wrangler@4.173.1 deploy --config worker/wrangler.toml` 单独发布。前台和内容配置由 GitHub Actions 发布。
+
 ## 已实现
 
 - 终端风格首页、精选项目、分类和搜索。

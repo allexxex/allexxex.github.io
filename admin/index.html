@@ -53,7 +53,7 @@
 
           <section id="sync" class="panel" aria-labelledby="sync-title">
             <div class="panel-heading"><div><p class="eyebrow">AUTOMATION</p><h2 id="sync-title">自动同步</h2></div><span class="section-number">04</span></div>
-            <div class="form-grid"><label class="field">同步检查间隔<select id="sync-minutes"><option value="30">每 30 分钟</option><option value="60">每 1 小时</option><option value="360">每 6 小时</option></select><span class="hint">由 GitHub Actions 调度，实际启动可能延迟。</span></label><label class="field">排除仓库<textarea id="excluded-names" rows="3" maxlength="20200" placeholder="每行一个仓库名称" spellcheck="false"></textarea><span class="hint">最多 200 个，每个名称最多 100 字符。列表中的仓库不会自动展示。</span></label></div>
+            <div class="form-grid"><label class="field">同步检查间隔<select id="sync-minutes"><option value="30">每 30 分钟</option><option value="60">每 1 小时</option><option value="360">每 6 小时</option></select><span class="hint">定时检查并触发发布，实际启动可能延迟。</span></label><label class="field">排除仓库<textarea id="excluded-names" rows="3" maxlength="20200" placeholder="每行一个仓库名称" spellcheck="false"></textarea><span class="hint">最多 200 个，每个名称最多 100 字符。列表中的仓库不会自动展示。</span></label></div>
             <div class="toggle-list">
               <label class="toggle-row"><span><strong>自动展示新仓库</strong><small>将符合筛选规则的仓库加入主页；关闭后仅展示手动设为“显示”的项目。</small></span><input id="auto-publish" type="checkbox" role="switch"></label>
               <label class="toggle-row"><span><strong>同步最新 Release</strong><small>在项目卡片展示最新发布版本与链接。</small></span><input id="include-releases" type="checkbox" role="switch"></label>

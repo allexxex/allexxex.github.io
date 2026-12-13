@@ -1,0 +1,26 @@
+name = "allexxex-site-admin"
+account_id = "ae5a2395054396ca1a13b3fde78b5eef"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[assets]
+directory = "../admin"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/auth/*"]
+
+[triggers]
+crons = ["*/30 * * * *"]
+
+[vars]
+GITHUB_OWNER = "allexxex"
+GITHUB_REPO = "allexxex.github.io"
+GITHUB_APP_ID = "6190161"
+GITHUB_CLIENT_ID = "Iv23liTxgizbEeX9OCvX"
+GITHUB_INSTALLATION_ID = "192249571"
+ALLOWED_USER_ID = "90551365"
+APP_ORIGIN = "https://allexxex-site-admin.jiaruige27.workers.dev"
+PUBLIC_SITE_URL = "https://allexxex.github.io/"
+
+# Secrets are stored in Cloudflare, never in this file:
+# GITHUB_CLIENT_SECRET, GITHUB_PRIVATE_KEY, SESSION_SECRET
