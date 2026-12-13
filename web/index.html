@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Allexxex 的项目、工具与代码实践。">
+  <title>Allexxex · Workspace</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#projects">跳转到项目</a>
+  <div class="background-layer" aria-hidden="true"><div class="ambient ambient-one"></div><div class="ambient ambient-two"></div></div>
+  <div class="page-shell">
+    <header class="topbar">
+      <a class="wordmark" href="./" aria-label="返回首页"><span class="brand-icon" aria-hidden="true">&gt;_</span><span id="brand-name">Allexxex</span><span class="wordmark-muted">/ workspace</span></a>
+      <nav id="profile-links" class="top-links" aria-label="个人链接"></nav>
+    </header>
+
+    <main>
+      <div id="load-state" class="state-card" role="status" aria-live="polite"><span class="loading-dot" aria-hidden="true"></span><span>正在读取项目与主页信息…</span></div>
+      <div id="content" hidden>
+        <section class="hero" aria-labelledby="hero-name">
+          <div class="hero-copy">
+            <p class="eyebrow"><span class="status-dot" aria-hidden="true"></span>PERSONAL WORKSPACE</p>
+            <div class="hero-identity"><img id="avatar" class="avatar" alt="" width="64" height="64" hidden><span class="identity-label">CODE. EXPLORE. BUILD.</span></div>
+            <h1 id="hero-name"></h1>
+            <p id="tagline" class="tagline"></p>
+            <p id="bio" class="bio"></p>
+            <a class="button button-primary" href="#projects">浏览项目</a>
+          </div>
+          <aside class="terminal" aria-label="工作区概览">
+            <div class="terminal-bar"><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>workspace — overview</span><span class="terminal-corner" aria-hidden="true">⌘</span></div>
+            <div class="terminal-body">
+              <p class="terminal-command"><span>❯</span> ls ./projects</p>
+              <div class="terminal-metrics"><div><strong id="project-count">—</strong><span>公开项目</span></div><div><strong id="featured-count">—</strong><span>精选项目</span></div></div>
+              <div class="terminal-divider"></div>
+              <p class="terminal-command"><span>❯</span> cat workspace.info</p>
+              <dl class="terminal-info"><div><dt>source</dt><dd>github.com/<span id="source-name">allexxex</span></dd></div><div><dt>updated</dt><dd id="terminal-updated">—</dd></div><div><dt>focus</dt><dd id="terminal-focus">—</dd></div></dl>
+              <p class="terminal-prompt" aria-hidden="true"><span>❯</span><span class="cursor"></span></p>
+            </div>
+          </aside>
+        </section>
+
+        <section id="featured-section" class="project-section" aria-labelledby="featured-heading" hidden>
+          <div class="section-heading"><div><p class="eyebrow">SELECTED WORK</p><h2 id="featured-heading">值得先看</h2></div><p class="section-aside">一些正在探索的方向</p></div>
+          <div id="featured-grid" class="featured-grid"></div>
+        </section>
+
+        <section id="projects" class="project-section all-projects" aria-labelledby="projects-heading">
+          <div class="section-heading"><div><p class="eyebrow">PROJECT DIRECTORY</p><h2 id="projects-heading">项目目录 <span id="directory-count" class="count-pill"></span></h2></div><label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="搜索名称、描述或技术…" aria-label="搜索项目" autocomplete="off"><kbd aria-hidden="true">/</kbd></label></div>
+          <div class="filter-row"><div id="category-filters" class="filters" role="group" aria-label="按分类筛选"></div><span id="search-result" class="result-count" role="status" aria-live="polite"></span></div>
+          <div id="project-grid" class="project-grid"></div>
+          <div id="empty-state" class="empty-state" hidden><span aria-hidden="true">[ ]</span><h3>这里暂时没有项目</h3><p id="empty-text">调整搜索或分类，再试一次。</p><button id="clear-filters" class="button button-quiet" type="button">清除筛选</button></div>
+        </section>
+      </div>
+    </main>
+
+    <footer class="footer"><span><span class="footer-prompt" aria-hidden="true">❯</span> 把兴趣写进代码。</span><div><span id="footer-updated"></span><a id="admin-link" class="admin-link" hidden>管理工作区</a></div></footer>
+  </div>
+</body>
+</html>

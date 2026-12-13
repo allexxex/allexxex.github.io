@@ -1,0 +1,128 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildSite } from '../scripts/build.mjs';
+import { createGitHubClient, createSiteData, listPublicRepositories, selectRepositories, SyncError } from '../scripts/sync.mjs';
+
+const repository = (id, extra = {}) => ({ id, name: `project-${id}`, owner: { login: 'allexxex' }, private: false, visibility: 'public', fork: false, archived: false, description: 'Repository description', language: 'JavaScript', stargazers_count: 1, pushed_at: '2026-12-01T00:00:00Z', ...extra });
+const config = (extra = {}) => ({ version: 1, profile: { name: 'AllExxex', tagline: 'Small tools.', bio: 'Practical tools', avatarUrl: '', links: [{ label: 'GitHub', url: 'https://github.com/allexxex' }] }, appearance: { accent: '#91d6ab' }, sync: { minutes: 30, autoPublish: true, includeReleases: false, excludeForks: true, excludeArchived: true, excludedNames: [] }, projects: {}, ...extra });
+const response = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+test('repository scan follows all full pages and does not accept repeated records', async () => {
+  const calls = [];
+  const get = async route => { calls.push(route); return route.endsWith('page=1') ? Array.from({ length: 100 }, (_, i) => repository(i + 1)) : [repository(101)]; };
+  const repos = await listPublicRepositories('allexxex', get);
+  assert.equal(repos.length, 101);
+  assert.equal(calls.length, 2);
+  await assert.rejects(listPublicRepositories('allexxex', async () => Array.from({ length: 100 }, (_, i) => repository(i + 1))), /pagination changed/);
+});
+
+test('private and foreign repositories cannot enter generated site data', async () => {
+  const repos = await listPublicRepositories('allexxex', async () => [repository(1), repository(2, { private: true }), repository(3, { visibility: 'private' }), repository(4, { owner: { login: 'someone-else' } })]);
+  assert.deepEqual(repos.map(repo => repo.id), [1]);
+});
+
+test('visibility rules exclude forks, archives, own site and hidden projects', () => {
+  const cfg = config();
+  cfg.sync.excludedNames = ['Excluded'];
+  cfg.projects['6'] = { hidden: true };
+  const repos = [repository(1), repository(2, { fork: true }), repository(3, { archived: true }), repository(4, { name: 'allexxex.github.io' }), repository(5, { name: 'excluded' }), repository(6)];
+  assert.deepEqual(selectRepositories(repos, cfg, { owner: 'allexxex' }).map(repo => repo.id), [1]);
+});
+
+test('manual approval mode publishes only explicit non-hidden repository IDs', () => {
+  const cfg = config();
+  cfg.sync.autoPublish = false;
+  cfg.projects = { '1': { hidden: false }, '2': { title: 'No approval yet' }, '3': { hidden: true } };
+  assert.deepEqual(selectRepositories([repository(1), repository(2), repository(3), repository(4)], cfg, { owner: 'allexxex' }).map(repo => repo.id), [1]);
+});
+
+test('deleted or newly private repositories disappear after a complete successful scan', async () => {
+  const cfg = config({ projects: {
+    '1': { hidden: false, title: 'Deleted repository title', featured: true },
+    '2': { hidden: false, title: 'Private repository title', featured: true },
+    '3': { hidden: true, title: 'Hidden repository title' }
+  } });
+  const data = await createSiteData(cfg, { fetchImpl: async () => response([repository(2, { private: true, visibility: 'private' }), repository(3), repository(4)]) });
+  assert.deepEqual(data.projects.map(project => project.id), [4]);
+  const exported = JSON.stringify(data);
+  assert.equal(exported.includes('Deleted repository title'), false);
+  assert.equal(exported.includes('Private repository title'), false);
+  assert.equal(exported.includes('Hidden repository title'), false);
+  assert.equal(cfg.projects['1'].title, 'Deleted repository title');
+});
+
+test('manual text and ordering survive repository renames and remote changes', async () => {
+  const cfg = config({ projects: { '7': { title: 'Curated title', description: 'Curated copy', featured: true, order: 2, hidden: false, category: 'VR' }, '8': { featured: true, order: 1 } } });
+  const originalConfig = structuredClone(cfg);
+  const data = await createSiteData(cfg, { now: '2026-12-13T00:00:00Z', fetchImpl: async () => response([repository(7, { name: 'renamed', description: 'New upstream copy', stargazers_count: 9 }), repository(8)]) });
+  assert.deepEqual(data.projects.map(project => project.id), [8, 7]);
+  assert.equal(data.projects[1].title, 'Curated title');
+  assert.equal(data.projects[1].description, 'Curated copy');
+  assert.equal(data.projects[1].url, 'https://github.com/allexxex/renamed');
+  assert.equal(data.projects[1].stars, 9);
+  assert.deepEqual(cfg, originalConfig);
+});
+
+test('missing and unavailable releases are distinct without erasing public projects', async () => {
+  const cfg = config(); cfg.sync.includeReleases = true;
+  const data = await createSiteData(cfg, { fetchImpl: async url => {
+    if (url.includes('/users/')) return response([repository(1), repository(2), repository(3)]);
+    if (url.includes('/project-1/')) return response({}, 404);
+    if (url.includes('/project-2/')) return response({}, 503);
+    return response({ tag_name: 'v1.2.0', name: 'Version 1.2.0', draft: false, prerelease: false, published_at: '2026-12-12T00:00:00Z', html_url: 'https://github.com/allexxex/project-3/releases/tag/v1.2.0' });
+  } });
+  assert.equal(data.projects.length, 3);
+  assert.equal(data.projects.find(project => project.id === 1).releaseStatus, 'none');
+  assert.equal(data.projects.find(project => project.id === 2).releaseStatus, 'unknown');
+  assert.equal(data.projects.find(project => project.id === 3).release.name, 'Version 1.2.0');
+  assert.equal(data.syncStatus, 'partial');
+});
+
+test('request failure never includes token or upstream response body in errors', async () => {
+  const get = createGitHubClient({ token: 'sensitive-token', fetchImpl: async () => { throw new Error('sensitive-token'); } });
+  await assert.rejects(get('/users/allexxex/repos'), error => error instanceof SyncError && !error.message.includes('sensitive-token'));
+});
+
+async function temporarySite(t) {
+  const testRoot = path.resolve(fileURLToPath(new URL('../../../work/pipeline-tests/', import.meta.url)));
+  await mkdir(testRoot, { recursive: true });
+  const root = await mkdtemp(path.join(testRoot, 'site-'));
+  t.after(async () => {
+    const relative = path.relative(testRoot, root);
+    assert.ok(relative && !relative.startsWith('..') && !path.isAbsolute(relative));
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(path.join(root, 'web'), { recursive: true });
+  await mkdir(path.join(root, 'content'), { recursive: true });
+  await writeFile(path.join(root, 'web', 'index.html'), '<!doctype html><title>Site fixture</title>');
+  await writeFile(path.join(root, 'content', 'site.json'), JSON.stringify(config()));
+  return root;
+}
+
+test('incomplete pagination fails build and preserves prior output', async t => {
+  const root = await temporarySite(t);
+  await mkdir(path.join(root, 'dist'), { recursive: true });
+  await writeFile(path.join(root, 'dist', 'index.html'), 'previous published content');
+  await assert.rejects(buildSite({ root, fetchImpl: async url => url.endsWith('page=1') ? response(Array.from({ length: 100 }, (_, i) => repository(i + 1))) : response({}, 503) }), /HTTP 503/);
+  assert.equal(await readFile(path.join(root, 'dist', 'index.html'), 'utf8'), 'previous published content');
+});
+
+test('successful build emits only public display data, sitemap and no secret', async t => {
+  const root = await temporarySite(t);
+  const result = await buildSite({ root, token: 'secret-fixture-token', adminUrl: 'https://admin.example.workers.dev', now: '2026-12-13T00:00:00Z', commitSha: 'a'.repeat(40), fetchImpl: async () => response([repository(1)]) });
+  assert.equal(result.projectCount, 1);
+  const raw = await readFile(path.join(root, 'dist', 'data', 'site.json'), 'utf8');
+  assert.equal(raw.includes('secret-fixture-token'), false);
+  const data = JSON.parse(raw);
+  assert.equal(data.adminUrl, 'https://admin.example.workers.dev/');
+  assert.equal(data.syncedAt, '2026-12-13T00:00:00.000Z');
+  assert.equal(data.profile.links.length, 1);
+  assert.match(await readFile(path.join(root, 'dist', 'sitemap.xml'), 'utf8'), /https:\/\/allexxex.github.io\//);
+  assert.equal(await readFile(path.join(root, 'dist', '.nojekyll'), 'utf8'), '');
+  const deployment = JSON.parse(await readFile(path.join(root, 'dist', 'deployment.json'), 'utf8'));
+  assert.deepEqual(deployment, { commitSha: 'a'.repeat(40), builtAt: '2026-12-13T00:00:00.000Z', syncedAt: data.syncedAt });
+  assert.match(await readFile(path.join(root, 'dist', 'index.html'), 'utf8'), /Site fixture/);
+});

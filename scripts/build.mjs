@@ -1,0 +1,103 @@
+import { cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { createSiteData, SyncError } from './sync.mjs';
+
+const defaultRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
+const execFileAsync = promisify(execFile);
+
+async function currentCommit(root) {
+  try {
+    const top = await execFileAsync('git', ['rev-parse', '--show-toplevel'], { cwd: root, windowsHide: true });
+    if (path.resolve(top.stdout.trim()).toLowerCase() !== root.toLowerCase()) return null;
+    const commit = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: root, windowsHide: true });
+    const sha = commit.stdout.trim();
+    return /^[a-f0-9]{40,64}$/i.test(sha) ? sha : null;
+  } catch {
+    return null; // Local previews before the first commit have no deployment revision.
+  }
+}
+
+function assertChild(target, root) {
+  const relative = path.relative(path.resolve(root), path.resolve(target));
+  if (!relative || relative.startsWith(`..${path.sep}`) || relative === '..' || path.isAbsolute(relative)) {
+    throw new SyncError('Refusing to modify a path outside the site checkout.');
+  }
+}
+
+async function removeOwnedDirectory(target, root) {
+  assertChild(target, root);
+  await rm(target, { recursive: true, force: true });
+}
+
+function canonicalSiteUrl(input) {
+  const url = new URL(input);
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) throw new SyncError('PUBLIC_SITE_URL must be an HTTPS URL without credentials, query or fragment.');
+  if (!url.pathname.endsWith('/')) url.pathname += '/';
+  return url;
+}
+
+function xml(value) {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;');
+}
+
+export async function buildSite({
+  root = defaultRoot,
+  owner = process.env.GITHUB_OWNER || 'allexxex',
+  siteRepository = process.env.SITE_REPOSITORY || 'allexxex.github.io',
+  siteUrl = process.env.PUBLIC_SITE_URL || 'https://allexxex.github.io/',
+  adminUrl = process.env.ADMIN_URL || '',
+  token = process.env.GITHUB_TOKEN || '',
+  fetchImpl = globalThis.fetch,
+  now = new Date(),
+  commitSha
+} = {}) {
+  root = path.resolve(root);
+  const canonical = canonicalSiteUrl(siteUrl);
+  const config = JSON.parse(await readFile(path.join(root, 'content', 'site.json'), 'utf8'));
+  const source = path.join(root, 'web');
+  if (!(await stat(path.join(source, 'index.html'))).isFile()) throw new SyncError('web/index.html is required.');
+  // No generated directory is touched until the complete public repository scan succeeds.
+  const data = await createSiteData(config, { owner, siteRepository, adminUrl, token, fetchImpl, now });
+  const revision = commitSha === undefined ? await currentCommit(root) : commitSha;
+  if (revision !== null && !/^[a-f0-9]{40,64}$/i.test(revision)) throw new SyncError('Invalid deployment revision.');
+  if (process.env.GITHUB_ACTIONS === 'true' && revision === null) throw new SyncError('The checkout revision is required for a production deployment.');
+  const staging = await mkdtemp(path.join(root, '.build-stage-'));
+  const output = path.join(root, 'dist');
+  const backup = path.join(root, '.build-previous');
+  let movedPrevious = false;
+  try {
+    await cp(source, staging, { recursive: true, force: true, dereference: false, filter: entry => !path.relative(source, entry).split(path.sep).some(part => part.startsWith('.')) });
+    await mkdir(path.join(staging, 'data'), { recursive: true });
+    await writeFile(path.join(staging, 'data', 'site.json'), `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+    // This timestamp belongs to the generated publication artifact. A successful HTTP
+    // fetch of this file, with the expected SHA, is what confirms a live deployment.
+    await writeFile(path.join(staging, 'deployment.json'), `${JSON.stringify({ commitSha: revision, builtAt: new Date(now).toISOString(), syncedAt: data.syncedAt }, null, 2)}\n`, 'utf8');
+    await writeFile(path.join(staging, '.nojekyll'), '', 'utf8');
+    await writeFile(path.join(staging, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${new URL('sitemap.xml', canonical).href}\n`, 'utf8');
+    await writeFile(path.join(staging, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${xml(canonical.href)}</loc><lastmod>${data.syncedAt.slice(0, 10)}</lastmod></url></urlset>\n`, 'utf8');
+    await removeOwnedDirectory(backup, root);
+    try { await rename(output, backup); movedPrevious = true; } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    await rename(staging, output);
+    if (movedPrevious) await removeOwnedDirectory(backup, root);
+  } catch (error) {
+    await removeOwnedDirectory(staging, root);
+    if (movedPrevious) {
+      try { await rename(backup, output); } catch { /* Keep the backup for manual recovery if the filesystem refuses rollback. */ }
+    }
+    throw error;
+  }
+  return { output, projectCount: data.projects.length, releaseWarnings: data.projects.filter(project => project.releaseStatus === 'unknown').length, syncedAt: data.syncedAt };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    const result = await buildSite();
+    console.log(`Built ${result.projectCount} public projects. Release lookups unavailable: ${result.releaseWarnings}. Synced at ${result.syncedAt}.`);
+  } catch (error) {
+    console.error(error instanceof SyncError ? error.message : 'Site build failed. Check configuration and local source files; existing deployment was not changed.');
+    process.exitCode = 1;
+  }
+}

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="color-scheme" content="dark">
+  <title>Allexxex · 工作区管理</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <noscript><div class="boot-card">管理后台需要启用 JavaScript 才能读取和保存配置。</div></noscript>
+  <section id="boot" class="boot-card" role="status"><div class="brand-mark">&gt;_</div><h1>打开工作区</h1><p id="boot-message">正在检查登录状态与配置…</p><button id="boot-retry" class="button secondary" type="button" hidden>重新连接</button></section>
+  <section id="login" class="boot-card" hidden><div class="brand-mark">&gt;_</div><p class="eyebrow">WORKSPACE CONTROL</p><h1>你的项目，你来安排。</h1><p>通过 GitHub 登录，管理主页内容、项目展示与自动同步。</p><a class="button primary" href="/auth/login">使用 GitHub 登录 <span aria-hidden="true">↗</span></a><p class="login-note">仅允许已配置的 GitHub 账号访问。</p><p id="login-message" class="inline-error" role="status"></p></section>
+
+  <div id="workspace" class="workspace" hidden>
+    <aside class="sidebar">
+      <a class="brand" href="./"><span class="brand-mark">&gt;_</span><span>WORKSPACE<small>内容管理</small></span></a>
+      <nav class="side-nav" aria-label="后台导航"><a href="#overview"><span>01</span>发布状态</a><a href="#profile"><span>02</span>主页信息</a><a href="#projects"><span>03</span>项目管理</a><a href="#sync"><span>04</span>自动同步</a></nav>
+      <div class="sidebar-bottom"><a id="public-site" class="text-link" target="_blank" rel="noopener noreferrer" hidden>打开公开主页 ↗</a><div class="account"><img id="account-avatar" alt="" width="30" height="30" hidden><span id="account-name"></span><button id="logout" type="button" class="text-button">退出</button></div></div>
+    </aside>
+
+    <main class="main">
+      <header class="page-heading"><div><p class="eyebrow">CONFIGURE / PUBLISH</p><h1>工作区管理</h1><p>调整展示内容，让项目保持更新。</p></div><span class="private-pill"><span aria-hidden="true">●</span> 私有管理入口</span></header>
+      <div id="feedback" class="notice" role="status" aria-live="polite" hidden></div>
+      <div id="draft-notice" class="notice warning" hidden><span id="draft-message"></span><div class="notice-actions"><button id="download-draft" class="text-button" type="button">下载草稿</button><button id="discard-draft" class="text-button" type="button">放弃草稿，读取远端</button></div></div>
+
+      <section id="overview" class="panel overview-panel" aria-labelledby="overview-title">
+        <div class="panel-heading"><div><p class="eyebrow">DEPLOYMENT</p><h2 id="overview-title">发布状态</h2></div><button id="refresh-status" class="text-button" type="button">刷新状态 ↻</button></div>
+        <div class="overview-grid"><div class="metric"><span>公开仓库</span><strong id="repo-count">—</strong></div><div class="metric"><span>自动检查</span><strong id="sync-frequency">—</strong></div><div class="metric metric-wide"><span>上次成功发布</span><strong id="published-at" class="date-value">—</strong></div></div>
+        <div class="deployment-row"><div><span class="label">最近一次任务</span><p id="run-status">正在读取…</p><p id="run-detail" class="hint"></p><p id="queued-note" class="hint accent-text" hidden>请求已提交，最新任务可能需要片刻才会出现。</p></div><a id="run-link" class="text-link" target="_blank" rel="noopener noreferrer" hidden>查看运行日志 ↗</a></div>
+        <p id="status-error" class="inline-error" role="status" hidden></p>
+      </section>
+
+      <form id="config-form">
+        <fieldset id="editor-fields">
+          <section id="profile" class="panel" aria-labelledby="profile-title">
+            <div class="panel-heading"><div><p class="eyebrow">IDENTITY</p><h2 id="profile-title">主页信息</h2></div><span class="section-number">02</span></div>
+            <div class="form-grid"><label class="field">显示名称<input id="profile-name" type="text" maxlength="80" autocomplete="off" placeholder="留空使用 GitHub 名称"></label><label class="field">一句话介绍<input id="profile-tagline" type="text" maxlength="160" autocomplete="off" placeholder="简短说明你的兴趣或方向"></label></div>
+            <label class="field">个人简介<textarea id="profile-bio" rows="3" maxlength="1200" placeholder="留空使用 GitHub 简介"></textarea></label>
+            <div class="form-grid"><label class="field">头像地址<input id="profile-avatar" type="url" maxlength="2048" autocomplete="off" placeholder="留空使用 GitHub 头像"><span class="hint">使用公开可访问的 HTTPS 图片。</span></label><div class="field"><label for="accent-text">主题强调色</label><div class="color-field"><input id="accent-picker" type="color" aria-label="选择主题强调色"><input id="accent-text" type="text" maxlength="7" pattern="#[0-9a-fA-F]{6}" aria-label="主题强调色十六进制值" spellcheck="false"><span id="accent-preview" class="accent-preview">Aa</span></div><span class="hint">用于按钮、标签与终端提示符，深色会自动调整以保持可读性。</span></div></div>
+            <div class="subheading"><h3>个人链接</h3><button id="add-link" class="text-button" type="button">＋ 添加链接</button></div>
+            <div class="link-columns" aria-hidden="true"><span>名称</span><span>网址</span><span></span></div><div id="links-editor"></div>
+          </section>
+
+          <section id="projects" class="panel" aria-labelledby="projects-title">
+            <div class="panel-heading"><div><p class="eyebrow">PROJECT DIRECTORY</p><h2 id="projects-title">项目管理 <span id="project-count" class="count-pill"></span></h2></div><span class="section-number">03</span></div>
+            <p class="section-description">展开仓库以编辑展示。标题与介绍留空时使用 GitHub 内容，排序值越小越靠前。</p>
+            <label class="search-field"><span aria-hidden="true">⌕</span><input id="repo-search" type="search" placeholder="查找仓库…" aria-label="查找仓库" autocomplete="off"></label>
+            <div id="repositories"></div><p id="repo-empty" class="empty-hint" hidden>没有匹配的公开仓库。</p>
+          </section>
+
+          <section id="sync" class="panel" aria-labelledby="sync-title">
+            <div class="panel-heading"><div><p class="eyebrow">AUTOMATION</p><h2 id="sync-title">自动同步</h2></div><span class="section-number">04</span></div>
+            <div class="form-grid"><label class="field">同步检查间隔<select id="sync-minutes"><option value="30">每 30 分钟</option><option value="60">每 1 小时</option><option value="360">每 6 小时</option></select><span class="hint">由 GitHub Actions 调度，实际启动可能延迟。</span></label><label class="field">排除仓库<textarea id="excluded-names" rows="3" maxlength="20200" placeholder="每行一个仓库名称" spellcheck="false"></textarea><span class="hint">最多 200 个，每个名称最多 100 字符。列表中的仓库不会自动展示。</span></label></div>
+            <div class="toggle-list">
+              <label class="toggle-row"><span><strong>自动展示新仓库</strong><small>将符合筛选规则的仓库加入主页；关闭后仅展示手动设为“显示”的项目。</small></span><input id="auto-publish" type="checkbox" role="switch"></label>
+              <label class="toggle-row"><span><strong>同步最新 Release</strong><small>在项目卡片展示最新发布版本与链接。</small></span><input id="include-releases" type="checkbox" role="switch"></label>
+              <label class="toggle-row"><span><strong>排除 Fork</strong><small>自动展示时跳过 Fork 仓库。</small></span><input id="exclude-forks" type="checkbox" role="switch"></label>
+              <label class="toggle-row"><span><strong>排除已归档仓库</strong><small>自动展示时跳过标记为 Archived 的仓库。</small></span><input id="exclude-archived" type="checkbox" role="switch"></label>
+            </div>
+          </section>
+        </fieldset>
+        <div class="savebar"><div><span id="save-indicator" class="save-indicator"></span><span id="save-label">配置已载入</span><small id="save-hint">保存配置后，等待发布任务完成。</small></div><div class="save-actions"><button id="sync-now" class="button secondary" type="button">立即同步</button><button id="save" class="button primary" type="submit" disabled>保存配置 <span aria-hidden="true">↗</span></button></div></div>
+      </form>
+      <footer class="admin-footer">配置保存在 GitHub 仓库 · 公开页面由自动化任务发布</footer>
+    </main>
+  </div>
+</body>
+</html>

@@ -1,0 +1,381 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, webcrypto, verify } from 'node:crypto';
+import { createApp, privateKeyDer, signValue, validateConfig, verifyValue } from '../src/index.js';
+
+const NOW = Date.parse('2026-12-13T00:00:00Z');
+const SHA = 'a'.repeat(40);
+const NEW_SHA = 'b'.repeat(40);
+const COMMIT_SHA = 'c'.repeat(40);
+const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const PKCS1 = keys.privateKey.export({ type: 'pkcs1', format: 'pem' });
+const PKCS8 = keys.privateKey.export({ type: 'pkcs8', format: 'pem' });
+const ENV = {
+  GITHUB_OWNER: 'allexxex', GITHUB_REPO: 'allexxex.github.io',
+  GITHUB_APP_ID: '123', GITHUB_CLIENT_ID: 'Iv1.example',
+  GITHUB_CLIENT_SECRET: 'mock-oauth-secret', GITHUB_PRIVATE_KEY: PKCS1,
+  GITHUB_INSTALLATION_ID: '456', ALLOWED_USER_ID: '789',
+  SESSION_SECRET: 'only-a-test-secret-with-at-least-32-bytes',
+  APP_ORIGIN: 'https://admin.example.test', PUBLIC_SITE_URL: 'https://allexxex.github.io/',
+  ASSETS: { fetch: async () => new Response('admin assets') },
+};
+const BASE = '/repos/allexxex/allexxex.github.io';
+const CONFIG = {
+  version: 1,
+  profile: { name: 'AllExxex', tagline: 'Small tools.', bio: '中文介绍', avatarUrl: '', links: [{ label: 'GitHub', url: 'https://github.com/allexxex' }] },
+  appearance: { accent: '#8bd5a7' },
+  sync: { minutes: 30, autoPublish: true, includeReleases: true, excludeForks: true, excludeArchived: true, excludedNames: ['Test'] },
+  projects: { '12345': { title: '', description: '', coverUrl: '', category: '', featured: true, hidden: false, order: 0 } },
+};
+const clone = (value) => structuredClone(value);
+const response = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+const sessionPayload = (extra = {}) => ({ kind: 'session', uid: '789', login: 'allexxex', name: 'AllExxex', avatarUrl: '', csrf: 'test-csrf-token-long-enough-123456', iat: NOW / 1000, exp: NOW / 1000 + 28800, ...extra });
+async function authCookie(extra = {}) { return `__Host-allexxex_session=${await signValue(sessionPayload(extra), ENV.SESSION_SECRET, webcrypto)}`; }
+function request(path, { method = 'GET', body, cookie, csrf, origin } = {}) {
+  return new Request(`${ENV.APP_ORIGIN}${path}`, {
+    method,
+    headers: {
+      ...(cookie ? { Cookie: cookie } : {}),
+      ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
+      ...(origin ? { Origin: origin } : {}),
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
+  });
+}
+function backend(options = {}) {
+  const calls = [];
+  const fetchImpl = async (input, init = {}) => {
+    const url = new URL(input);
+    const body = init.body ? JSON.parse(init.body) : null;
+    calls.push({ url: url.href, pathname: url.pathname, method: init.method ?? 'GET', body, headers: init.headers });
+    if (options.fetchOverride) {
+      const result = await options.fetchOverride(url, init, calls);
+      if (result) return result;
+    }
+    if (url.pathname === '/app/installations/456/access_tokens') return response({ token: 'mock-install-token', expires_at: new Date(NOW + 3600000).toISOString() });
+    if (url.pathname === `${BASE}/contents/content/site.json` && init.method === 'GET') {
+      return response({ type: 'file', encoding: 'base64', sha: options.currentSha ?? SHA, size: 1000, content: Buffer.from(JSON.stringify(options.config ?? CONFIG)).toString('base64') });
+    }
+    if (url.pathname === `${BASE}/contents/content/site.json` && init.method === 'PUT') {
+      if (options.putConflict) return response({ message: 'mock conflict' }, 409);
+      return response({ content: { sha: NEW_SHA }, commit: { sha: COMMIT_SHA, html_url: `https://github.com/allexxex/allexxex.github.io/commit/${COMMIT_SHA}` } });
+    }
+    if (url.pathname === '/users/allexxex/repos') {
+      if (options.repoPages) return response(options.repoPages[Number(url.searchParams.get('page')) - 1] ?? []);
+      return response([
+        { id: 12345, name: 'jellyfinvr', full_name: 'allexxex/jellyfinvr', owner: { login: 'allexxex' }, private: false, html_url: 'https://github.com/allexxex/jellyfinvr', description: 'VR plugin', language: 'JavaScript', stargazers_count: 6, forks_count: 3, updated_at: '2026-11-13T00:00:00Z', pushed_at: '2026-11-13T00:00:00Z', archived: false, fork: false, homepage: null, topics: ['vr'], ssh_url: 'not-returned' },
+        { id: 2, name: 'private', owner: { login: 'allexxex' }, private: true },
+        { id: 3, name: 'foreign', owner: { login: 'elsewhere' }, private: false },
+      ]);
+    }
+    if (url.pathname === `${BASE}/dispatches`) return new Response(null, { status: 204 });
+    if (url.pathname === `${BASE}/actions/workflows/pages.yml/runs`) return response({ workflow_runs: [{ id: 42, status: 'completed', conclusion: 'success', html_url: 'https://github.com/allexxex/allexxex.github.io/actions/runs/42', event: 'repository_dispatch', head_sha: COMMIT_SHA, created_at: '2026-12-12T23:30:00Z', updated_at: '2026-12-12T23:31:00Z' }] });
+    if (url.href === 'https://allexxex.github.io/deployment.json') return response({ commitSha: COMMIT_SHA, builtAt: '2026-12-12T23:30:30Z', syncedAt: '2026-12-12T23:30:20Z' });
+    throw new Error(`Unexpected mock request: ${url.pathname}`);
+  };
+  return { app: createApp({ fetchImpl, now: () => NOW, cryptoImpl: webcrypto }), calls };
+}
+async function writeRequest(path, body, extra = {}) {
+  return request(path, { method: 'POST', body, cookie: await authCookie(), csrf: sessionPayload().csrf, origin: ENV.APP_ORIGIN, ...extra });
+}
+
+test('valid schema preserves optional empty presentation fields and Unicode', () => {
+  const result = validateConfig(CONFIG);
+  assert.equal(result.projects['12345'].title, '');
+  assert.equal(result.profile.bio, '中文介绍');
+  assert.equal(result.sync.autoPublish, true);
+  const emptyName = clone(CONFIG); emptyName.profile.name = '';
+  assert.equal(validateConfig(emptyName).profile.name, '');
+});
+
+test('partial project overrides preserve automatic visibility and normalize display defaults', () => {
+  const input = clone(CONFIG);
+  input.sync.autoPublish = false;
+  input.projects['67890'] = { title: 'New title' };
+  const result = validateConfig(input);
+  assert.equal(result.projects['67890'].title, 'New title');
+  assert.equal(result.projects['67890'].featured, false);
+  assert.equal(result.projects['67890'].order, 1000);
+  assert.equal(Object.hasOwn(result.projects['67890'], 'hidden'), false);
+  assert.equal(result.sync.autoPublish, false);
+  delete input.projects['12345'].hidden;
+  delete input.projects['12345'].order;
+  assert.equal(Object.hasOwn(validateConfig(input).projects['12345'], 'hidden'), false);
+  assert.equal(validateConfig(input).projects['12345'].order, 1000);
+  input.projects['67890'].hidden = false;
+  assert.equal(validateConfig(input).projects['67890'].hidden, false);
+});
+
+test('schema rejects extra fields, invalid IDs, unsafe URLs, and non-boolean switches', () => {
+  for (const modify of [
+    (c) => { c.path = '.github/workflows/deploy.yml'; },
+    (c) => { c.profile.links[0].url = 'javascript:alert(1)'; },
+    (c) => { c.profile.avatarUrl = 'data:image/svg+xml,test'; },
+    (c) => { c.profile.links[0].url = 'https://user:password@example.com'; },
+    (c) => { c.projects['../config'] = c.projects['12345']; },
+    (c) => { c.sync.minutes = 5; },
+    (c) => { c.sync.autoPublish = 'true'; },
+    (c) => { c.appearance.accent = 'red; background:url(x)'; },
+    (c) => { c.profile.name = 'x'.repeat(81); },
+    (c) => { c.projects['12345'].order = -1; },
+    (c) => { c.projects['12345'].featured = null; },
+  ]) {
+    const changed = clone(CONFIG); modify(changed);
+    assert.throws(() => validateConfig(changed), { code: 'INVALID_CONFIG' });
+  }
+  assert.throws(() => validateConfig(JSON.parse('{"version":1,"__proto__":{"polluted":true}}')), { code: 'INVALID_CONFIG' });
+  assert.equal({}.polluted, undefined);
+});
+
+test('signed sessions reject tampering, expiration, wrong secret, and wrong purpose', async () => {
+  const signed = await signValue(sessionPayload(), ENV.SESSION_SECRET, webcrypto);
+  assert.equal((await verifyValue(signed, ENV.SESSION_SECRET, 'session', NOW, webcrypto)).uid, '789');
+  assert.equal(await verifyValue(`${signed.slice(0, -2)}xx`, ENV.SESSION_SECRET, 'session', NOW, webcrypto), null);
+  assert.equal(await verifyValue(signed, 'different-secret', 'session', NOW, webcrypto), null);
+  assert.equal(await verifyValue(signed, ENV.SESSION_SECRET, 'oauth', NOW, webcrypto), null);
+  assert.equal(await verifyValue(signed, ENV.SESSION_SECRET, 'session', NOW + 28800000, webcrypto), null);
+});
+
+test('missing session and non-allowlisted signed identity are rejected before API access', async () => {
+  const { app, calls } = backend();
+  for (const cookie of [undefined, await authCookie({ uid: '1' })]) {
+    const result = await app.fetch(request('/api/state', { cookie }), ENV);
+    assert.equal(result.status, 401);
+    assert.equal((await result.json()).error.code, 'UNAUTHENTICATED');
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('OAuth start issues an expiring Secure HttpOnly state cookie without broad scopes', async () => {
+  const { app, calls } = backend();
+  const result = await app.fetch(request('/auth/login'), ENV);
+  assert.equal(result.status, 302);
+  const destination = new URL(result.headers.get('Location'));
+  assert.equal(destination.origin, 'https://github.com');
+  assert.equal(destination.searchParams.get('redirect_uri'), `${ENV.APP_ORIGIN}/auth/callback`);
+  assert.equal(destination.searchParams.has('scope'), false);
+  const cookie = result.headers.get('Set-Cookie');
+  assert.match(cookie, /Secure; HttpOnly; SameSite=Lax/);
+  assert.match(cookie, /Max-Age=600/);
+  assert.equal(calls.length, 0);
+});
+
+async function oauthCase(userId) {
+  const calls = [];
+  const app = createApp({ now: () => NOW, cryptoImpl: webcrypto, fetchImpl: async (input, init) => {
+    const url = new URL(input); calls.push(url.pathname);
+    if (url.pathname === '/login/oauth/access_token') {
+      const body = new URLSearchParams(init.body);
+      assert.equal(body.get('client_secret'), ENV.GITHUB_CLIENT_SECRET);
+      return response({ access_token: 'mock-sensitive-oauth-token' });
+    }
+    if (url.pathname === '/user') return response({ id: userId, login: 'allexxex', name: 'AllExxex', avatar_url: 'https://avatars.githubusercontent.com/u/789' });
+    throw new Error('Unexpected mock call');
+  } });
+  const login = await app.fetch(request('/auth/login'), ENV);
+  const state = new URL(login.headers.get('Location')).searchParams.get('state');
+  const cookie = login.headers.get('Set-Cookie').split(';')[0];
+  return { app, calls, state, cookie };
+}
+
+test('OAuth callback binds state and only issues a session for the numeric allowlist ID', async () => {
+  const allowed = await oauthCase(789);
+  const result = await allowed.app.fetch(request(`/auth/callback?code=mock-code&state=${allowed.state}`, { cookie: allowed.cookie }), ENV);
+  assert.equal(result.status, 303);
+  assert.equal(result.headers.get('Location'), `${ENV.APP_ORIGIN}/`);
+  const cookies = result.headers.getSetCookie();
+  const session = cookies.find((value) => value.startsWith('__Host-allexxex_session='));
+  assert.match(session, /Secure; HttpOnly; SameSite=Lax/);
+  assert.equal(cookies.some((value) => value.startsWith('__Host-allexxex_oauth=;') && value.includes('Max-Age=0')), true);
+  const payload = await verifyValue(session.split(';')[0].split('=')[1], ENV.SESSION_SECRET, 'session', NOW, webcrypto);
+  assert.equal(payload.uid, '789');
+  assert.equal(JSON.stringify(payload).includes('oauth-token'), false);
+  assert.ok(payload.csrf.length >= 24);
+  const denied = await oauthCase(123);
+  const denial = await denied.app.fetch(request(`/auth/callback?code=mock-code&state=${denied.state}`, { cookie: denied.cookie }), ENV);
+  assert.equal(denial.status, 403);
+  assert.equal(denial.headers.get('Set-Cookie').includes('__Host-allexxex_session='), false);
+  assert.equal((await denial.text()).includes('mock-sensitive-oauth-token'), false);
+});
+
+test('invalid OAuth state cannot reach the token exchange', async () => {
+  const { app, calls, cookie } = await oauthCase(789);
+  const result = await app.fetch(request('/auth/callback?code=mock-code&state=wrong', { cookie }), ENV);
+  assert.equal(result.status, 400);
+  assert.equal(calls.length, 0);
+});
+
+test('writes require both same-origin and session-bound CSRF tokens', async () => {
+  const { app, calls } = backend();
+  const cookie = await authCookie();
+  for (const options of [
+    { origin: 'https://evil.example', csrf: sessionPayload().csrf },
+    { origin: ENV.APP_ORIGIN, csrf: 'wrong' },
+    { origin: undefined, csrf: sessionPayload().csrf },
+  ]) {
+    const result = await app.fetch(request('/api/config', { method: 'POST', cookie, body: { config: CONFIG, sha: SHA }, ...options }), ENV);
+    assert.equal(result.status, 403);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('state returns a complete public repository list and never exposes GitHub tokens', async () => {
+  const { app, calls } = backend();
+  const result = await app.fetch(request('/api/state', { cookie: await authCookie() }), ENV);
+  assert.equal(result.status, 200);
+  const data = await result.json();
+  assert.equal(data.repositories.length, 1);
+  assert.equal(data.repositories[0].id, '12345');
+  assert.equal('ssh_url' in data.repositories[0], false);
+  assert.equal(data.sha, SHA);
+  assert.equal(data.user.id, '789');
+  assert.equal(data.csrfToken, sessionPayload().csrf);
+  assert.equal(JSON.stringify(data).includes('mock-install-token'), false);
+  const issuance = calls.find((call) => call.pathname.includes('access_tokens'));
+  assert.deepEqual(issuance.body, { repositories: [ENV.GITHUB_REPO], permissions: { contents: 'write', actions: 'read' } });
+  const jwt = issuance.headers.Authorization.slice(7);
+  const [header, payload, signature] = jwt.split('.');
+  assert.equal(verify('RSA-SHA256', Buffer.from(`${header}.${payload}`), keys.publicKey, Buffer.from(signature, 'base64url')), true);
+  assert.equal(JSON.parse(Buffer.from(payload, 'base64url')).iss, ENV.GITHUB_APP_ID);
+  assert.equal(result.headers.get('Cache-Control'), 'no-store');
+});
+
+test('repository pagination continues after 100 results', async () => {
+  const first = Array.from({ length: 100 }, (_, index) => ({ id: index + 1, name: `repo-${index}`, owner: { login: 'allexxex' }, private: false }));
+  const { app, calls } = backend({ repoPages: [first, [{ id: 101, name: 'last', owner: { login: 'allexxex' }, private: false }]] });
+  const result = await app.fetch(request('/api/state', { cookie: await authCookie() }), ENV);
+  assert.equal((await result.json()).repositories.length, 101);
+  assert.equal(calls.filter((call) => call.pathname === '/users/allexxex/repos').length, 2);
+});
+
+test('installation tokens are reused while valid', async () => {
+  const { app, calls } = backend();
+  const cookie = await authCookie();
+  await app.fetch(request('/api/state', { cookie }), ENV);
+  await app.fetch(request('/api/status', { cookie }), ENV);
+  assert.equal(calls.filter((call) => call.pathname.includes('access_tokens')).length, 1);
+});
+
+test('save writes exactly the allowlisted configuration path with the base SHA', async () => {
+  const { app, calls } = backend();
+  const changed = clone(CONFIG); changed.profile.bio = '<script>alert(1)</script> stays plain JSON text';
+  const result = await app.fetch(await writeRequest('/api/config', { config: changed, sha: SHA }), ENV);
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), { ok: true, sha: NEW_SHA, commitSha: COMMIT_SHA, commitUrl: `https://github.com/allexxex/allexxex.github.io/commit/${COMMIT_SHA}` });
+  const writes = calls.filter((call) => call.method === 'PUT');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].pathname, `${BASE}/contents/content/site.json`);
+  assert.equal(writes[0].body.sha, SHA);
+  assert.equal(JSON.parse(Buffer.from(writes[0].body.content, 'base64')).profile.bio, changed.profile.bio);
+  assert.equal(calls.filter((call) => call.pathname.endsWith('/dispatches')).length, 0);
+});
+
+test('saving a new title-only override does not silently publish it', async () => {
+  const { app, calls } = backend();
+  const changed = clone(CONFIG);
+  changed.sync.autoPublish = false;
+  changed.projects['56789'] = { title: 'Draft title' };
+  const result = await app.fetch(await writeRequest('/api/config', { config: changed, sha: SHA }), ENV);
+  assert.equal(result.status, 200);
+  const write = calls.find((call) => call.method === 'PUT');
+  const saved = JSON.parse(Buffer.from(write.body.content, 'base64'));
+  assert.equal(Object.hasOwn(saved.projects['56789'], 'hidden'), false);
+  assert.equal(saved.sync.autoPublish, false);
+});
+
+test('a stale SHA rejects the save without any write', async () => {
+  const { app, calls } = backend({ currentSha: NEW_SHA });
+  const result = await app.fetch(await writeRequest('/api/config', { config: CONFIG, sha: SHA }), ENV);
+  assert.equal(result.status, 409);
+  assert.equal((await result.json()).error.code, 'CONFIG_CONFLICT');
+  assert.equal(calls.some((call) => call.method === 'PUT'), false);
+});
+
+test('a concurrent GitHub update rejects the write without force or retry', async () => {
+  const { app, calls } = backend({ putConflict: true });
+  const result = await app.fetch(await writeRequest('/api/config', { config: CONFIG, sha: SHA }), ENV);
+  assert.equal(result.status, 409);
+  assert.equal(calls.filter((call) => call.method === 'PUT').length, 1);
+});
+
+test('unrecognized writable paths and oversized request bodies are rejected', async () => {
+  const { app, calls } = backend();
+  const pathAttempt = await app.fetch(await writeRequest('/api/config', { config: CONFIG, sha: SHA, path: '.github/workflows/run.yml' }), ENV);
+  assert.equal(pathAttempt.status, 400);
+  const large = await app.fetch(await writeRequest('/api/config', JSON.stringify({ config: 'x'.repeat(270000), sha: SHA })), ENV);
+  assert.equal(large.status, 413);
+  assert.equal(calls.some((call) => call.method === 'PUT'), false);
+});
+
+test('manual sync dispatches an accepted job, not a false published state', async () => {
+  const { app, calls } = backend();
+  const result = await app.fetch(await writeRequest('/api/sync', {}), ENV);
+  assert.equal(result.status, 202);
+  assert.deepEqual(await result.json(), { ok: true, status: 'queued' });
+  assert.equal(calls.find((call) => call.pathname.endsWith('/dispatches')).body.event_type, 'site-sync');
+  const again = await app.fetch(await writeRequest('/api/sync', {}), ENV);
+  assert.equal(again.status, 429);
+});
+
+test('cron respects 30-minute, hourly, and 6-hour configuration', async () => {
+  for (const [minutes, offsetMinutes, expected] of [[30, 30, true], [60, 30, false], [60, 60, true], [360, 60, false], [360, 360, true]]) {
+    const changed = clone(CONFIG); changed.sync.minutes = minutes;
+    const { app, calls } = backend({ config: changed });
+    await app.scheduled({ scheduledTime: NOW + offsetMinutes * 60000 }, ENV);
+    assert.equal(calls.some((call) => call.pathname.endsWith('/dispatches')), expected);
+  }
+});
+
+test('status reports the latest task separately from confirmed publication metadata', async () => {
+  const { app } = backend();
+  const result = await app.fetch(request('/api/status', { cookie: await authCookie() }), ENV);
+  const data = await result.json();
+  assert.equal(data.run.id, 42);
+  assert.equal(data.publicSiteUrl, ENV.PUBLIC_SITE_URL);
+  assert.equal(data.lastPublishedAt, '2026-12-12T23:31:00Z');
+  assert.equal(data.deployedCommitSha, COMMIT_SHA);
+  assert.equal(data.builtAt, '2026-12-12T23:30:30Z');
+});
+
+test('a failed or unrelated run is never reported as a confirmed publication time', async () => {
+  const { app } = backend({ fetchOverride: async (url) => url.pathname.endsWith('/actions/workflows/pages.yml/runs') ? response({ workflow_runs: [{ id: 43, status: 'completed', conclusion: 'failure', head_sha: COMMIT_SHA, created_at: '2026-12-12T23:30:00Z', updated_at: '2026-12-12T23:31:00Z' }] }) : undefined });
+  const result = await app.fetch(request('/api/status', { cookie: await authCookie() }), ENV);
+  const data = await result.json();
+  assert.equal(data.lastPublishedAt, null);
+  assert.equal(data.deployedCommitSha, COMMIT_SHA);
+  assert.equal(data.builtAt, '2026-12-12T23:30:30Z');
+});
+
+test('upstream errors never copy tokens or response bodies into the client response', async () => {
+  const { app } = backend({ fetchOverride: async (url) => url.pathname.includes('access_tokens') ? response({ message: 'mock-secret-must-never-escape' }, 403) : undefined });
+  const result = await app.fetch(request('/api/state', { cookie: await authCookie() }), ENV);
+  assert.equal(result.status, 502);
+  assert.equal((await result.text()).includes('mock-secret-must-never-escape'), false);
+});
+
+test('logout is a CSRF-protected POST and expires the session', async () => {
+  const { app, calls } = backend();
+  const bad = await app.fetch(request('/auth/logout', { cookie: await authCookie() }), ENV);
+  assert.equal(bad.status, 405);
+  const result = await app.fetch(await writeRequest('/auth/logout', {}), ENV);
+  assert.equal(result.status, 200);
+  assert.match(result.headers.get('Set-Cookie'), /Max-Age=0; Secure; HttpOnly; SameSite=Lax/);
+  assert.equal(calls.length, 0);
+});
+
+test('both GitHub PKCS#1 and standard PKCS#8 key files can be imported', async () => {
+  for (const value of [PKCS1, PKCS8, PKCS1.replace(/\n/g, '\\n')]) {
+    const key = await webcrypto.subtle.importKey('pkcs8', privateKeyDer(value), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+    assert.equal(key.type, 'private');
+  }
+});
+
+test('static assets remain available before configuration, while APIs fail closed', async () => {
+  const { app } = backend();
+  const env = { ASSETS: ENV.ASSETS };
+  assert.equal(await (await app.fetch(request('/'), env)).text(), 'admin assets');
+  const result = await app.fetch(request('/api/state'), env);
+  assert.equal(result.status, 503);
+  assert.equal((await result.json()).error.code, 'NOT_CONFIGURED');
+});
