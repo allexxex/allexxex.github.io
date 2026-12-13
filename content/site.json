@@ -6,29 +6,46 @@
     "bio": "折腾 Web、VR 与实用工具，把日常需求变成小项目。从 Jellyfin 播放体验到 OJ 题库导入，让工具更顺手。",
     "avatarUrl": "https://avatars.githubusercontent.com/u/90551365?v=4",
     "links": [
-      { "label": "GitHub", "url": "https://github.com/allexxex" },
-      { "label": "Codeforces", "url": "https://codeforces.com/profile/AllExxex" },
-      { "label": "AtCoder", "url": "https://atcoder.jp/users/allexxex" }
+      {
+        "label": "GitHub",
+        "url": "https://github.com/allexxex"
+      },
+      {
+        "label": "Codeforces",
+        "url": "https://codeforces.com/profile/AllExxex"
+      },
+      {
+        "label": "AtCoder",
+        "url": "https://atcoder.jp/users/allexxex"
+      }
     ]
   },
-  "appearance": { "accent": "#97d8ac" },
+  "appearance": {
+    "accent": "#97d8ac"
+  },
   "sync": {
     "minutes": 30,
     "autoPublish": true,
     "includeReleases": true,
     "excludeForks": true,
     "excludeArchived": true,
-    "excludedNames": ["allexxex.github.io", "Test", "TEST_DEEP", "DEEP_TEST-", "111"]
+    "excludedNames": [
+      "allexxex.github.io",
+      "Test",
+      "TEST_DEEP",
+      "DEEP_TEST-",
+      "111"
+    ]
   },
   "projects": {
-    "1332831068": {
-      "title": "Jellyfin VR",
-      "description": "为 Jellyfin Web 扩展 VR 视频播放体验，探索 WebXR、VR180、VR360 与 3D 视频。项目处于开发测试中。",
+    "783735988": {
+      "title": "VSCode Portable",
+      "description": "面向 U 盘或本地目录使用的 Windows 多语言便携开发环境。上游来源：ITSJDivine/VSCode-Portable。",
       "coverUrl": "",
-      "category": "VR / WebXR",
+      "category": "开发工具",
       "featured": true,
       "hidden": false,
-      "order": 10
+      "order": 30
     },
     "882751266": {
       "title": "HOJ → Hydro",
@@ -39,15 +56,6 @@
       "hidden": false,
       "order": 20
     },
-    "783735988": {
-      "title": "VSCode Portable",
-      "description": "面向 U 盘或本地目录使用的 Windows 多语言便携开发环境。上游来源：ITSJDivine/VSCode-Portable。",
-      "coverUrl": "",
-      "category": "开发工具",
-      "featured": true,
-      "hidden": false,
-      "order": 30
-    },
     "992628512": {
       "title": "KOOK Music",
       "description": "KOOK 音乐机器人的前端页面。",
@@ -56,6 +64,15 @@
       "featured": false,
       "hidden": false,
       "order": 40
+    },
+    "1332831068": {
+      "title": "Jellyfin VR",
+      "description": "为 Jellyfin Web 扩展 VR 视频播放体验，探索 WebXR、VR180、VR360 与 3D 视频。项目处于开发测试中。",
+      "coverUrl": "",
+      "category": "VR / WebXR",
+      "featured": true,
+      "hidden": false,
+      "order": 10
     },
     "1397760047": {
       "title": "Blog source",
