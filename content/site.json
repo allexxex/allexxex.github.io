@@ -3,7 +3,7 @@
   "profile": {
     "name": "AllExxex",
     "tagline": "Small tools. Better experiences.",
-    "bio": "折腾 Web、VR 与实用工具，把日常需求变成小项目。从 Jellyfin 播放体验到 OJ 题库导入，让工具更顺手。",
+    "bio": "折腾桌面工具、网络分流与 Web/VR，把日常需求做成顺手的小项目。最近在做自适应分流、云端规则订阅和桌面消息桥接，持续记录实验与迭代。",
     "avatarUrl": "https://avatars.githubusercontent.com/u/90551365?v=4",
     "links": [
       {
@@ -38,6 +38,15 @@
     ]
   },
   "projects": {
+    "1494778464": {
+      "title": "Clash Verge Adaptive",
+      "description": "基于 Clash Verge Rev 与 Mihomo 的自适应分流客户端，持久保存学习结果，并将规则定时发布到 Cloudflare，供 Clash/Mihomo 与 Shadowrocket 订阅更新。当前为预发布版本，云端站点暂为单用户。",
+      "coverUrl": "",
+      "category": "网络工具",
+      "featured": true,
+      "hidden": false,
+      "order": 0
+    },
     "783735988": {
       "title": "VSCode Portable",
       "description": "面向 U 盘或本地目录使用的 Windows 多语言便携开发环境。上游来源：ITSJDivine/VSCode-Portable。",
