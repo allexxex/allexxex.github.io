@@ -40,7 +40,7 @@
   "projects": {
     "1495572086": {
       "title": "Adaptive Subscription · 自适应订阅",
-      "description": "多账户订阅网站。在浏览器里导入原机场订阅，生成 Clash / Mihomo 配置或 Shadowrocket（小火箭）远程规则。节点与规则分别定时更新，可在订阅里查看同步用户 ID 和最近成功时间。",
+      "description": "多账户订阅网站。导入机场地址后，复制链接或扫码，让 Clash / Mihomo、sing-box 随订阅更新节点和电脑同步的规则。Shadowrocket（小火箭）可分别添加节点订阅和远程规则。",
       "coverUrl": "",
       "category": "网络工具",
       "featured": true,
@@ -58,7 +58,7 @@
     },
     "1494778464": {
       "title": "Clash Verge Adaptive · 自适应分流",
-      "description": "内置改版 Mihomo 的跨平台 Clash 客户端。在直连和手选节点间学习分流，默认永久保存规则。开启定时上传后，首次和后续同步都能自动完成。",
+      "description": "内置改版 Mihomo 的跨平台 Clash 客户端。支持单个或全部节点测速，在直连和手选节点间学习分流。默认永久保存规则，可定时同步到个人订阅。",
       "coverUrl": "",
       "category": "网络工具",
       "featured": true,
