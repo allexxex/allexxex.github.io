@@ -40,7 +40,7 @@
   "projects": {
     "1495572086": {
       "title": "Adaptive Subscription · 自适应订阅",
-      "description": "可自托管的多账户订阅网站。导入原机场订阅，在浏览器里生成 Clash / Mihomo 配置，节点和个人规则分别定时更新。也提供 Shadowrocket（小火箭）远程配置。",
+      "description": "多账户订阅网站。在浏览器里导入原机场订阅，生成 Clash / Mihomo 配置或 Shadowrocket（小火箭）远程规则。节点与规则分别定时更新，可在订阅里查看同步用户 ID 和最近成功时间。",
       "coverUrl": "",
       "category": "网络工具",
       "featured": true,
@@ -49,7 +49,7 @@
     },
     "1495571945": {
       "title": "Adaptive Rule Manager · 自适应规则管理器",
-      "description": "配合 Clash Verge Adaptive 使用的独立 Windows 工具。查看实际出口，按程序或域名修改、撤销规则，确认哪些规则只在本机生效、哪些可以同步。",
+      "description": "配合 Clash Verge Adaptive 的独立 Windows 工具。查看进程和实际出口，修改或撤销规则，核对可同步的条目、同步账号和最近成功时间。",
       "coverUrl": "",
       "category": "网络工具",
       "featured": true,
@@ -58,7 +58,7 @@
     },
     "1494778464": {
       "title": "Clash Verge Adaptive · 自适应分流",
-      "description": "基于 Clash Verge Rev 与修改版 Mihomo 内核的跨平台客户端。在直连和手选节点之间学习分流，默认永久保存规则，可定时上传到个人订阅。",
+      "description": "内置改版 Mihomo 的跨平台 Clash 客户端。在直连和手选节点间学习分流，默认永久保存规则。开启定时上传后，首次和后续同步都能自动完成。",
       "coverUrl": "",
       "category": "网络工具",
       "featured": true,
