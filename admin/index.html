@@ -7,6 +7,8 @@
   <meta name="color-scheme" content="dark">
   <title>Allexxex · 工作区管理</title>
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./music.css">
+  <script src="./music.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body>
@@ -17,7 +19,7 @@
   <div id="workspace" class="workspace" hidden>
     <aside class="sidebar">
       <a class="brand" href="./"><span class="brand-mark">&gt;_</span><span>WORKSPACE<small>内容管理</small></span></a>
-      <nav class="side-nav" aria-label="后台导航"><a href="#overview"><span>01</span>发布状态</a><a href="#profile"><span>02</span>主页信息</a><a href="#projects"><span>03</span>项目管理</a><a href="#sync"><span>04</span>自动同步</a></nav>
+      <nav class="side-nav" aria-label="后台导航"><a href="#overview"><span>01</span>发布状态</a><a href="#profile"><span>02</span>主页信息</a><a href="#projects"><span>03</span>项目管理</a><a href="#sync"><span>04</span>自动同步</a><a href="#music"><span>05</span>歌单管理</a></nav>
       <div class="sidebar-bottom"><a id="public-site" class="text-link" target="_blank" rel="noopener noreferrer" hidden>打开公开主页 ↗</a><div class="account"><img id="account-avatar" alt="" width="30" height="30" hidden><span id="account-name"></span><button id="logout" type="button" class="text-button">退出</button></div></div>
     </aside>
 
@@ -46,7 +48,21 @@
 
           <section id="projects" class="panel" aria-labelledby="projects-title">
             <div class="panel-heading"><div><p class="eyebrow">PROJECT DIRECTORY</p><h2 id="projects-title">项目管理 <span id="project-count" class="count-pill"></span></h2></div><span class="section-number">03</span></div>
-            <p class="section-description">展开仓库以编辑展示。标题与介绍留空时使用 GitHub 内容。项目按创建时间从新到旧排列；创建时间相同时，排序值越小越靠前。</p>
+            <p class="section-description">首页每行在宽屏上显示 3 个项目，中等屏幕 2 个，窄屏 1 个。行数设置不影响完整项目目录。</p>
+            <div class="form-grid">
+              <div class="field">
+                <label for="recent-rows">近期项目 · 显示行数</label>
+                <select id="recent-rows" aria-describedby="recent-hint"></select>
+                <span class="hint" id="recent-hint">按最近推送时间排列，自动更新。</span>
+              </div>
+              <div class="field">
+                <label for="featured-rows">值得先看 · 显示行数</label>
+                <select id="featured-rows" aria-describedby="featured-hint"></select>
+                <span class="hint" id="featured-hint">只展示精选项目，按仓库创建时间从新到旧排列。</span>
+              </div>
+            </div>
+            <div class="subheading"><h3>仓库列表</h3></div>
+            <p class="hint">展开仓库以编辑展示。标题与介绍留空时使用 GitHub 内容。目录按创建时间从新到旧排列，创建时间相同时排序值越小越靠前。</p>
             <label class="search-field"><span aria-hidden="true">⌕</span><input id="repo-search" type="search" placeholder="查找仓库…" aria-label="查找仓库" autocomplete="off"></label>
             <div id="repositories"></div><p id="repo-empty" class="empty-hint" hidden>没有匹配的公开仓库。</p>
           </section>
@@ -59,6 +75,33 @@
               <label class="toggle-row"><span><strong>同步最新 Release</strong><small>在项目卡片展示最新发布版本与链接。</small></span><input id="include-releases" type="checkbox" role="switch"></label>
               <label class="toggle-row"><span><strong>排除 Fork</strong><small>自动展示时跳过 Fork 仓库。</small></span><input id="exclude-forks" type="checkbox" role="switch"></label>
               <label class="toggle-row"><span><strong>排除已归档仓库</strong><small>自动展示时跳过标记为 Archived 的仓库。</small></span><input id="exclude-archived" type="checkbox" role="switch"></label>
+            </div>
+          </section>
+          <section id="music" class="panel" aria-labelledby="music-title">
+            <div class="panel-heading"><div><p class="eyebrow">MUSIC LIBRARY</p><h2 id="music-title">歌单管理 <span id="music-count" class="count-pill">0</span></h2></div><span class="section-number">05</span></div>
+            <p class="section-description" id="music-caption">添加本地音乐与歌词。保存后，主页访客可以播放歌单中的曲目。</p>
+            <div class="music-source">
+              <div id="music-local">
+                <label class="music-drop" id="music-drop">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3M7 8l5-5 5 5M4 15v5h16v-5"/></svg>
+                  <strong>选择或拖入音乐和歌词</strong>
+                  <span>可多选 MP3、M4A、WAV、OGG、FLAC、AAC，每首不超过 30 MB</span>
+                  <span class="lyrics-tip">同名 .lrc 或 .txt 会自动配对，例如 海风.mp3 和 海风.lrc</span>
+                  <input type="file" id="audio-files" aria-label="选择本地音乐和歌词文件" accept=".mp3,.m4a,.wav,.ogg,.flac,.aac,.lrc,.txt" multiple>
+                </label>
+                <p class="hint" id="storage-hint"></p>
+              </div>
+              <p class="hint" id="music-status" role="status" aria-live="polite" hidden></p>
+            </div>
+            <div class="subheading"><h3>首页歌单</h3><span class="hint" id="music-summary"></span></div>
+            <div id="music-tracks"></div><div id="music-pages" class="music-pages"></div>
+            <div class="music-settings">
+              <label class="field">播放模式<select id="music-mode"><option value="list">顺序循环</option><option value="shuffle">随机播放</option><option value="single">单曲循环</option></select></label>
+              <label class="field">初始音量 <output id="music-volume-value" for="music-volume">30%</output><input id="music-volume" type="range" min="0" max="100" value="30"></label>
+            </div>
+            <div class="toggle-list">
+              <label class="toggle-row"><span><strong>在首页显示播放器</strong><small>关闭或歌单为空时，保留原来的工作区概览。</small></span><input id="music-enabled" type="checkbox" role="switch"></label>
+              <label class="toggle-row"><span><strong>显示歌词</strong><small>LRC 歌词随音乐滚动高亮，纯文本歌词可手动滚动。</small></span><input id="music-lyrics" type="checkbox" role="switch"></label>
             </div>
           </section>
         </fieldset>

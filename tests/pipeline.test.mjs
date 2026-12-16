@@ -10,6 +10,63 @@ const repository = (id, extra = {}) => ({ id, name: `project-${id}`, owner: { lo
 const config = (extra = {}) => ({ version: 1, profile: { name: 'AllExxex', tagline: 'Small tools.', bio: 'Practical tools', avatarUrl: '', links: [{ label: 'GitHub', url: 'https://github.com/allexxex' }] }, appearance: { accent: '#91d6ab' }, sync: { minutes: 30, autoPublish: true, includeReleases: false, excludeForks: true, excludeArchived: true, excludedNames: [] }, projects: {}, ...extra });
 const response = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
+test('row settings pass through without defaults or truncating the underlying project data', async () => {
+  const build = appearance => createSiteData(config({ appearance }), { fetchImpl: async () => response([repository(1), repository(2)]) });
+  assert.deepEqual((await build(config().appearance)).appearance, config().appearance);
+  for (const field of ['recentRows', 'featuredRows']) {
+    for (const value of [0, 1, 2, 3, 4, 5, 6, 'all']) {
+      const appearance = { accent: '#91d6ab', [field]: value };
+      const data = await build(appearance);
+      assert.deepEqual(data.appearance, appearance);
+      assert.equal(data.projects.length, 2);
+    }
+  }
+  const appearance = { accent: '#91d6ab', recentRows: 0, featuredRows: 'all' };
+  assert.deepEqual((await build(appearance)).appearance, appearance);
+});
+
+test('invalid row settings fail before fetching repository data', async () => {
+  let requests = 0;
+  const fetchImpl = async () => { requests++; return response([]); };
+  for (const field of ['recentRows', 'featuredRows']) {
+    for (const value of [-1, 7, 1.5, '0', '6', 'ALL', ' all ', '', null, undefined, true, [], {}, NaN, Infinity]) {
+      await assert.rejects(createSiteData(config({ appearance: { accent: '#91d6ab', [field]: value } }), { fetchImpl }), /Invalid appearance setting/);
+    }
+  }
+  for (const appearance of [null, [], 'all', { accent: '#91d6ab', recentRow: 2 }]) {
+    await assert.rejects(createSiteData(config({ appearance }), { fetchImpl }), /Invalid appearance settings/);
+  }
+  assert.equal(requests, 0);
+});
+
+test('project updatedAt prefers the last push over repository metadata changes', async () => {
+  const data = await createSiteData(config(), { fetchImpl: async () => response([
+    repository(1, { pushed_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-15T00:00:00Z' }),
+    repository(2, { pushed_at: null, updated_at: '2026-12-10T00:00:00Z' }),
+  ]) });
+  assert.equal(data.projects.find(project => project.id === 1).updatedAt, '2026-12-01T00:00:00.000Z');
+  assert.equal(data.projects.find(project => project.id === 2).updatedAt, '2026-12-10T00:00:00.000Z');
+});
+
+test('only enabled playlists publish, with no pending local files or private editor fields', async () => {
+  const music = { enabled: true, mode: 'list', showLyrics: true, volume: 30, first: 'demo',
+    tracks: [{ id: 'demo', title: 'Demo', artist: 'Someone', duration: 10,
+      audioUrl: 'https://example.org/media/demo.wav', coverUrl: '', lyrics: '[00:01.00]demo', offset: 0 }] };
+  const build = (playlist) => createSiteData(config({ music: playlist }), { fetchImpl: async () => response([]) });
+  assert.deepEqual((await build(music)).music, music);
+  assert.equal('music' in await build({ ...music, enabled: false }), false);
+  assert.equal('music' in await build(undefined), false);
+  for (const lyrics of ['[00:01.00]First line\n[00:02.00]Second line', 'First line\nSecond line', '']) {
+    const localMusic = { ...music, tracks: [{ ...music.tracks[0], lyrics }] };
+    assert.deepEqual((await build(localMusic)).music, localMusic);
+  }
+  for (const audioUrl of ['', undefined, null, '   ']) {
+    await assert.rejects(build({ ...music, tracks: [{ ...music.tracks[0], audioUrl }] }), /音频|HTTPS/);
+  }
+  await assert.rejects(build({ ...music, tracks: [{ ...music.tracks[0], audioUrl: 'pending:sample' }] }), /HTTPS/);
+  await assert.rejects(build({ ...music, draft: 'private' }), /字段/);
+});
+
 test('repository scan follows all full pages and does not accept repeated records', async () => {
   const calls = [];
   const get = async route => { calls.push(route); return route.endsWith('page=1') ? Array.from({ length: 100 }, (_, i) => repository(i + 1)) : [repository(101)]; };

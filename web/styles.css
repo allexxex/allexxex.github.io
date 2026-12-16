@@ -28,6 +28,19 @@ body{font-size:16px}
 .card-footer time{margin-left:auto}
 .topbar,.top-links,.wordmark{min-width:0}
 .wordmark{flex-wrap:wrap}
+.recent-grid{display:grid;gap:16px;min-width:0}
+.recent-card{min-width:0;position:relative;padding:20px 22px 19px;border-radius:11px;border:1px solid var(--line);background:linear-gradient(120deg,rgba(20,30,38,.72),rgba(13,20,27,.65));transition:border-color .2s,background .2s}
+.recent-card:has(a):hover,.recent-card:focus-within{border-color:color-mix(in srgb,var(--accent) 38%,var(--line));background:var(--surface-hover)}
+.recent-meta{display:flex;justify-content:space-between;align-items:center;gap:12px;font:12px var(--mono);color:var(--muted);margin-bottom:14px}
+.recent-meta time{display:flex;align-items:center;gap:9px;color:var(--accent);white-space:nowrap}
+.recent-meta time::before{content:"";width:18px;height:10px;background:radial-gradient(circle,var(--surface) 0 2px,currentColor 2.5px 3.75px,transparent 4px),linear-gradient(currentColor,currentColor) center/100% 1.5px no-repeat}
+.recent-language{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.recent-card .project-title{margin:0 0 7px}
+.recent-card .project-title a{display:flex;justify-content:space-between;overflow-wrap:anywhere}
+.recent-card .project-title a::after{content:"";position:absolute;inset:0}
+.recent-card:hover .external-arrow{color:var(--accent);opacity:1}
+.recent-description{font-size:14px;line-height:1.7;margin:0;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+@media(max-width:1000px){.recent-grid{gap:12px}.recent-card{padding:18px 20px}}
 @media(max-width:1000px){.featured-grid,.project-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.featured-grid>.project-card:last-child:nth-child(odd){grid-column:1/-1}}
 @media(max-width:760px){.hero{padding-top:44px;padding-bottom:48px}.featured-grid{grid-template-columns:minmax(0,1fr)}.top-links{flex-wrap:wrap}.top-links a{font-size:12px}.section-aside{font-size:12px}.project-description{font-size:16px}.footer{font-size:12px}.terminal-info{font-size:12px}.card-footer{gap:10px}}
 @media(max-width:550px){.featured-grid,.project-grid{grid-template-columns:minmax(0,1fr)}.section-heading{align-items:flex-start}.filter-row{flex-wrap:wrap}.result-count{padding:0}.terminal-info{margin-left:0}.terminal-body{padding:22px 20px}.terminal-metrics{padding-left:0}.footer{align-items:flex-start;flex-direction:column}.footer>div{align-items:flex-start;max-width:100%;gap:7px}.top-links{gap:17px}}

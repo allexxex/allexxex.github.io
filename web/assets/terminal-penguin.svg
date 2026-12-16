@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 56" fill="none" shape-rendering="crispEdges" role="img" aria-labelledby="title">
+  <title id="title">戴薄荷绿耳机、在笔记本电脑后写代码的小企鹅</title>
+
+  <g fill="#08150e" opacity=".55">
+    <path d="M22 51h41v1h5v2H18v-2h4z"/>
+    <path d="M26 54h33v1H26z" opacity=".5"/>
+  </g>
+
+  <g fill="#88ecad">
+    <path d="M11 13h2v10h-2v2H7v-1H6v-3h1v-1h4zm2 0h4v2h2v3h-3v-2h-3z"/>
+    <path d="M68 8h2v11h-1v2h-4v-1h-1v-3h1v-1h3zm2 0h4v2h1v3h-3v-2h-2z"/>
+  </g>
+  <path d="M8 21h3v1H8zm57-4h3v1h-3z" fill="#d9ffdf"/>
+  <g fill="#d9edbd">
+    <path d="M8 34h2v3h3v2h-3v3H8v-3H5v-2h3z"/>
+    <path d="M69 32h1v2h2v1h-2v2h-1v-2h-2v-1h2z"/>
+    <path d="M61 3h2v2h-2z"/>
+  </g>
+  <path d="M17 7h2v2h-2zm56 38h2v2h-2z" fill="#589b70"/>
+
+  <path d="M28 29h24v3h4v5h3v9h-3v3H25v-3h-3v-9h3v-5h3z" fill="#173a28"/>
+  <path d="M31 29h19v4h3v12H29V33h2z" fill="#548568"/>
+  <path d="M35 31h12v3h4v11H31V35h4z" fill="#eee8bc"/>
+  <path d="M36 33h10v2h3v9H33v-8h3z" fill="#fff1d0"/>
+
+  <path d="M30 6h19v2h5v4h3v6h2v9h-3v5h-6v3H31v-2h-5v-4h-3V17h2v-6h5z" fill="#173a28"/>
+  <path d="M31 8h17v2h5v4h3v12h-3v5h-5v2H32v-2h-5v-5h-2v-9h3v-5h3z" fill="#4d8666"/>
+  <path d="M33 11h7v3h3v-3h5v2h4v5h2v9h-3v3h-5v2H34v-2h-5v-4h-2v-8h3v-4h3z" fill="#eadfba"/>
+  <path d="M34 12h5v4h5v-3h4v2h3v5h1v7h-3v3H35v-2h-5v-4h-1v-6h3v-4h2z" fill="#fff2d2"/>
+  <path d="M32 16h2v-2h3v1h-2v2h-3z" fill="#fffbe8"/>
+
+  <path d="M25 7V4h6V2h17v2h6v3h4v8h-5v-5h-5V8H31v2h-5v7h-5V9h4z" fill="#173a28"/>
+  <path d="M27 7V5h5V4h15v1h5v3h3v7h-3v-5h-5V9H32v1h-5v6h-3v-6h3z" fill="#69b88a"/>
+  <path d="M28 7V6h5V5h13v1h5v3h-4V8H32v1h-4z" fill="#baffcf"/>
+  <path d="M33 4h12v1H33zm-7 6h2v5h-2zm27 0h2v5h-2z" fill="#88ecad"/>
+
+  <path d="M20 15h6v2h2v12h-2v2h-7v-2h-2V18h3z" fill="#173a28"/>
+  <path d="M20 17h5v2h1v9h-2v1h-4v-2h-1v-8h1z" fill="#88ecad"/>
+  <path d="M20 18h2v9h-2z" fill="#c3ffd4"/>
+  <path d="M24 20h2v7h-2v2h-2v-2h2z" fill="#4fa376"/>
+  <path d="M54 15h6v2h2v11h-2v3h-6v-2h-2V18h2z" fill="#173a28"/>
+  <path d="M55 17h4v2h1v8h-2v2h-3v-2h-1v-8h1z" fill="#88ecad"/>
+  <path d="M55 18h2v8h-2z" fill="#c3ffd4"/>
+  <path d="M59 20h1v7h-2v2h-3v-2h3v-1h1z" fill="#4fa376"/>
+  <path d="M56 30h3v3h-3v2h-4v-2h4z" fill="#477d5b"/>
+
+  <path d="M34 19h4v5h-4zm13 1h4v5h-4z" fill="#182c20"/>
+  <path d="M35 19h1v1h-1zm13 1h1v1h-1z" fill="#fffbe8"/>
+  <path d="M33 24h5v1h-5zm13 1h5v1h-5z" fill="#d6c79e"/>
+  <path d="M29 25h5v2h-5zm20 1h4v2h-4z" fill="#e9a89a"/>
+  <path d="M30 25h2v1h-2zm20 1h2v1h-2z" fill="#ffc2af"/>
+  <path d="M41 24h5v1h2v2h-3v2h-3v-2h-2v-2h1z" fill="#c9793f"/>
+  <path d="M41 24h5v1h1v1h-6z" fill="#f8b564"/>
+  <path d="M42 27h3v1h-3z" fill="#e4934a"/>
+  <path d="M36 30h3v1h-3z" fill="#fffbe8"/>
+
+  <path d="M23 35h4v4h-2v5h-5v-2h-2v-4h2v-2h3z" fill="#173a28"/>
+  <path d="M22 37h3v3h-2v3h-3v-4h2z" fill="#75b58a"/>
+  <path d="M21 38h2v3h-2z" fill="#b7e7b7"/>
+  <path d="M55 35h4v2h3v3h1v3h-6v-4h-2z" fill="#173a28"/>
+  <path d="M57 37h2v2h2v3h-3v-2h-1z" fill="#75b58a"/>
+  <path d="M28 46h7v4h-2v1h-8v-3h3zm21 0h7v2h3v3h-9v-1h-1z" fill="#cf874c"/>
+  <path d="M28 48h6v1h-7v1h-1v-1h2zm23 0h4v1h2v1h-6z" fill="#f5b965"/>
+
+  <path d="M23 32h36v1h2v3h1v10h3v1h3v3h-4v2H20v-1h-4v-3h3v-2h3V36h-1v-3h2z" fill="#0c2015"/>
+  <path d="M24 33h34v1h2v10h1v2H24v-3h-1V34h1z" fill="#3e7052"/>
+  <path d="M25 35h33v10H25v-3h-1v-6h1z" fill="#1d3b2a"/>
+  <path d="M26 36h31v8H26z" fill="#254b35"/>
+  <path d="M25 34h31v1H25zm33 2h1v8h-1z" fill="#6fa67c"/>
+  <path d="M26 37h2v1h-2zm0 2h1v3h-1z" fill="#356245"/>
+
+  <path d="M35 37h2v1h2v1h2v2h-2v1h-2v1h-2v-2h2v-1h1v-1h-3z" fill="#88ecad"/>
+  <path d="M44 42h7v2h-7z" fill="#88ecad"/>
+  <path d="M35 37h2v1h-2zm9 5h2v1h-2z" fill="#c7ffd5"/>
+
+  <path d="M22 47h40v1h3v1H19v-1h3z" fill="#70a280"/>
+  <path d="M19 49h46v1H22v1h-2v-1h-1z" fill="#416e50"/>
+  <path d="M37 47h13v1h-2v1h-9v-1h-2z" fill="#254a34"/>
+  <path d="M22 47h7v1h-7zm35 2h5v1h-5z" fill="#9bcba0"/>
+</svg>

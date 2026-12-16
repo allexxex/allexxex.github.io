@@ -7,6 +7,8 @@
   <meta name="description" content="Allexxex 的项目、工具与代码实践。">
   <title>Allexxex · Workspace</title>
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./player.css">
+  <script src="./player.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body>
@@ -28,9 +30,10 @@
             <h1 id="hero-name"></h1>
             <p id="tagline" class="tagline"></p>
             <p id="bio" class="bio"></p>
-            <a class="button button-primary" href="#projects">浏览项目</a>
+            <a id="browse-projects" class="button button-primary" href="#projects">浏览项目</a>
           </div>
-          <aside class="terminal" aria-label="工作区概览">
+          <aside id="hero-terminal" class="terminal" aria-label="工作区概览">
+            <div id="workspace-overview">
             <div class="terminal-bar"><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>workspace — overview</span><span class="terminal-corner" aria-hidden="true">⌘</span></div>
             <div class="terminal-body">
               <p class="terminal-command"><span>❯</span> ls ./projects</p>
@@ -40,7 +43,13 @@
               <dl class="terminal-info"><div><dt>source</dt><dd>github.com/<span id="source-name">allexxex</span></dd></div><div><dt>updated</dt><dd id="terminal-updated">—</dd></div><div><dt>focus</dt><dd id="terminal-focus">—</dd></div></dl>
               <p class="terminal-prompt" aria-hidden="true"><span>❯</span><span class="cursor"></span></p>
             </div>
+            </div>
           </aside>
+        </section>
+
+        <section id="recent-section" class="project-section" aria-labelledby="recent-heading" hidden>
+          <div class="section-heading"><div><p class="eyebrow">RECENT UPDATES</p><h2 id="recent-heading">近期项目</h2></div><p class="section-aside">最近推送的项目排在前面</p></div>
+          <div id="recent-grid" class="recent-grid"></div>
         </section>
 
         <section id="featured-section" class="project-section" aria-labelledby="featured-heading" hidden>

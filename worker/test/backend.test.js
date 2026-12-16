@@ -28,6 +28,36 @@ const CONFIG = {
   projects: { '12345': { title: '', description: '', coverUrl: '', category: '', featured: true, hidden: false, order: 0 } },
 };
 const clone = (value) => structuredClone(value);
+test('local playlist schema requires audio and preserves timed or plain-text lyrics', () => {
+  const song = {id:'local1', title:'歌名', artist:'歌手', duration:30, offset:-100,
+    audioUrl:'https://admin.example.test/media/local.mp3', coverUrl:'', lyrics:'[00:01]第一行'};
+  const music = {enabled:true, mode:'list', showLyrics:true, volume:30, first:'local1', tracks:[song]};
+  const config = patch => validateConfig({...CONFIG, music:{...music,...patch}}).music;
+  assert.deepEqual(config({}), music);
+  for (const lyrics of ['[00:01.00]第一行\n[00:02.50]第二行', '第一行歌词\n第二行歌词', '']) {
+    assert.equal(config({tracks:[{...song,lyrics}]}).tracks[0].lyrics, lyrics);
+  }
+  assert.equal(config({tracks:[song,{...song,id:'local2'}]}).tracks.length, 2);
+  for (const patch of [{first:'missing'},{mode:'invalid'},{volume:101},{tracks:[song,song]},
+    {tracks:[{...song,lyrics:'x'.repeat(30001)}]},
+    {tracks:[{...song,audioUrl:'pending:forgotten'}]},{tracks:[{...song,coverUrl:'javascript:alert(1)'}]},
+    {tracks:[{...song,audioUrl:''}]},{tracks:[{...song,audioUrl:undefined}]},
+    {tracks:[{...song,audioUrl:null}]},{tracks:[{...song,audioUrl:'   '}]},
+    {tracks:[{...song,secret:'removed'}]}]) {
+    assert.throws(()=>config(patch), err=>err.code==='INVALID_CONFIG');
+  }
+});
+test('local uploads require a signed in editor and CSRF and make no GitHub requests', async () => {
+  let remoteCalls = 0;
+  const app=createApp({now:()=>NOW,fetchImpl:async () => { remoteCalls++; throw new Error('Unexpected network request'); }});
+  const cookie=await authCookie(), origin=ENV.APP_ORIGIN, csrf=sessionPayload().csrf;
+  const path='/api/music/files', method='PUT';
+  assert.equal((await app.fetch(request(path,{method}),ENV)).status,401);
+  assert.equal((await app.fetch(request(path,{method,origin,cookie}),ENV)).status,403);
+  assert.equal((await app.fetch(request(path,{method,origin:'https://other.test',cookie,csrf}),ENV)).status,403);
+  assert.equal((await app.fetch(request('/api/music/files',{method:'PUT',origin,cookie,csrf}),ENV)).status,503);
+  assert.equal(remoteCalls, 0);
+});
 const response = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 const sessionPayload = (extra = {}) => ({ kind: 'session', uid: '789', login: 'allexxex', name: 'AllExxex', avatarUrl: '', csrf: 'test-csrf-token-long-enough-123456', iat: NOW / 1000, exp: NOW / 1000 + 28800, ...extra });
 async function authCookie(extra = {}) { return `__Host-allexxex_session=${await signValue(sessionPayload(extra), ENV.SESSION_SECRET, webcrypto)}`; }
@@ -87,6 +117,20 @@ test('valid schema preserves optional empty presentation fields and Unicode', ()
   assert.equal(result.sync.autoPublish, true);
   const emptyName = clone(CONFIG); emptyName.profile.name = '';
   assert.equal(validateConfig(emptyName).profile.name, '');
+});
+
+test('row settings preserve explicit hide/unlimited values and do not add defaults to old configs', () => {
+  assert.deepEqual(validateConfig(CONFIG).appearance, CONFIG.appearance);
+  for (const field of ['recentRows', 'featuredRows']) {
+    for (const value of [0, 1, 2, 3, 4, 5, 6, 'all']) {
+      const input = clone(CONFIG); input.appearance[field] = value;
+      assert.deepEqual(validateConfig(input).appearance, input.appearance);
+    }
+    for (const value of [-1, 7, 1.5, '0', '6', 'ALL', ' all ', '', null, undefined, true, [], {}, NaN, Infinity]) {
+      const input = clone(CONFIG); input.appearance[field] = value;
+      assert.throws(() => validateConfig(input), { code: 'INVALID_CONFIG' }, `${field}: ${String(value)}`);
+    }
+  }
 });
 
 test('partial project overrides preserve automatic visibility and normalize display defaults', () => {
@@ -282,6 +326,21 @@ test('saving a new title-only override does not silently publish it', async () =
   const saved = JSON.parse(Buffer.from(write.body.content, 'base64'));
   assert.equal(Object.hasOwn(saved.projects['56789'], 'hidden'), false);
   assert.equal(saved.sync.autoPublish, false);
+});
+
+test('row settings survive the authenticated save and subsequent state read', async () => {
+  const changed = clone(CONFIG);
+  changed.appearance.recentRows = 0;
+  changed.appearance.featuredRows = 'all';
+  const { app, calls } = backend({ config: changed });
+  const saved = await app.fetch(await writeRequest('/api/config', { config: changed, sha: SHA }), ENV);
+  assert.equal(saved.status, 200);
+  const write = calls.find(call => call.method === 'PUT');
+  const written = JSON.parse(Buffer.from(write.body.content, 'base64').toString('utf8'));
+  assert.deepEqual(written.appearance, changed.appearance);
+  const state = await app.fetch(request('/api/state', { cookie: await authCookie() }), ENV);
+  assert.equal(state.status, 200);
+  assert.deepEqual((await state.json()).config.appearance, changed.appearance);
 });
 
 test('a stale SHA rejects the save without any write', async () => {

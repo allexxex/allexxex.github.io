@@ -1,3 +1,4 @@
+import { validateMusic } from '../worker/src/music.js';
 const API_ORIGIN = 'https://api.github.com';
 const PAGE_SIZE = 100;
 const MAX_PAGES = 100;
@@ -34,6 +35,17 @@ export function validateConfig(config) {
   }
   if (!safeText(config.profile.name) || !Array.isArray(config.profile.links)) {
     throw new SyncError('Profile name and links are required.');
+  }
+  if (config.appearance !== undefined && (!isRecord(config.appearance)
+    || Object.keys(config.appearance).some(key => !['accent', 'recentRows', 'featuredRows'].includes(key)))) {
+    throw new SyncError('Invalid appearance settings.');
+  }
+  for (const key of ['recentRows', 'featuredRows']) {
+    if (!Object.hasOwn(config.appearance || {}, key)) continue;
+    const value = config.appearance[key];
+    if (value !== 'all' && !(Number.isInteger(value) && value >= 0 && value <= 6)) {
+      throw new SyncError(`Invalid appearance setting: ${key} must be an integer from 0 to 6 or all.`);
+    }
   }
   if (![30, 60, 360].includes(config.sync.minutes)) throw new SyncError('Unsupported sync interval.');
   for (const key of ['autoPublish', 'includeReleases', 'excludeForks', 'excludeArchived']) {
@@ -196,7 +208,13 @@ export async function createSiteData(config, {
       avatarUrl: httpsUrl(config.profile.avatarUrl),
       links: config.profile.links.filter(link => isRecord(link) && safeText(link.label) && httpsUrl(link.url)).map(link => ({ label: safeText(link.label, '', 60), url: httpsUrl(link.url) }))
     },
-    appearance: { accent },
+    appearance: {
+      accent,
+      ...Object.fromEntries(['recentRows', 'featuredRows']
+        .filter(key => Object.hasOwn(config.appearance || {}, key))
+        .map(key => [key, config.appearance[key]]))
+    },
+    ...(config.music?.enabled ? { music: validateMusic(config.music) } : {}),
     projects,
     syncedAt: new Date(now).toISOString(),
     adminUrl: httpsUrl(adminUrl),

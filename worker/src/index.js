@@ -1,3 +1,5 @@
+import { validateMusic } from './music.js';
+import { handleMedia } from './media.js';
 const API = 'https://api.github.com';
 const API_VERSION = '2022-11-28';
 const CONFIG_PATH = 'content/site.json';
@@ -48,7 +50,12 @@ function https(value, path, empty = true) {
 }
 
 export function validateConfig(input) {
-  record(input, ['version', 'profile', 'appearance', 'sync', 'projects'], '配置');
+  record(input, ['version', 'profile', 'appearance', 'sync', 'projects', 'music'], '配置');
+  let music;
+  if (input.music !== undefined) {
+    try { music = validateMusic(input.music); }
+    catch (err) { fail(400, 'INVALID_CONFIG', err.message); }
+  }
   if (input.version !== 1) fail(400, 'INVALID_CONFIG', '不支持的配置版本。');
   const p = record(input.profile, ['name', 'tagline', 'bio', 'avatarUrl', 'links'], 'profile');
   if (!Array.isArray(p.links) || p.links.length > 12) fail(400, 'INVALID_CONFIG', '最多允许 12 个个人链接。');
@@ -56,8 +63,17 @@ export function validateConfig(input) {
     record(link, ['label', 'url'], '个人链接');
     return { label: text(link.label, 40, '链接名称', { empty: false }), url: https(link.url, '链接地址', false) };
   });
-  const a = record(input.appearance, ['accent'], 'appearance');
+  const a = record(input.appearance, ['accent', 'recentRows', 'featuredRows'], 'appearance');
   if (typeof a.accent !== 'string' || !/^#[0-9a-f]{6}$/i.test(a.accent)) fail(400, 'INVALID_CONFIG', '强调色必须使用 #RRGGBB 格式。');
+  const rowSettings = {};
+  for (const key of ['recentRows', 'featuredRows']) {
+    if (!Object.hasOwn(a, key)) continue;
+    const value = a[key];
+    if (value !== 'all' && !(Number.isInteger(value) && value >= 0 && value <= 6)) {
+      fail(400, 'INVALID_CONFIG', `${key} 必须是 0 至 6 的整数或 all。`);
+    }
+    rowSettings[key] = value;
+  }
   const s = record(input.sync, ['minutes', 'autoPublish', 'includeReleases', 'excludeForks', 'excludeArchived', 'excludedNames'], 'sync');
   if (![30, 60, 360].includes(s.minutes)) fail(400, 'INVALID_CONFIG', '同步间隔只能为 30、60 或 360 分钟。');
   if (!Array.isArray(s.excludedNames) || s.excludedNames.length > 200) fail(400, 'INVALID_CONFIG', '排除仓库列表无效。');
@@ -93,7 +109,8 @@ export function validateConfig(input) {
       avatarUrl: https(p.avatarUrl ?? '', '头像'),
       links,
     },
-    appearance: { accent: a.accent },
+    appearance: { accent: a.accent, ...rowSettings },
+    ...(music ? { music } : {}),
     sync: {
       minutes: s.minutes,
       autoPublish: boolean(s.autoPublish, '自动展示新仓库'),
@@ -331,6 +348,9 @@ export function createApp({ fetchImpl = (...args) => fetch(...args), now = () =>
   }
   async function route(request, env) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/media/') && ['GET','HEAD','OPTIONS'].includes(request.method)) {
+      return handleMedia(request, env);
+    }
     const isDynamic = url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/');
     if (!isDynamic) {
       if (!['GET', 'HEAD'].includes(request.method)) return json({ error: { code: 'METHOD_NOT_ALLOWED', message: '不支持此请求方式。' } }, 405, { Allow: 'GET, HEAD' });
@@ -340,6 +360,7 @@ export function createApp({ fetchImpl = (...args) => fetch(...args), now = () =>
     const base = environment(env);
     if (url.origin !== env.APP_ORIGIN) fail(403, 'INVALID_ORIGIN', '后台访问地址无效。');
     const methods = { '/auth/login': 'GET', '/auth/callback': 'GET', '/auth/logout': 'POST', '/api/state': 'GET', '/api/status': 'GET', '/api/config': 'POST', '/api/sync': 'POST' };
+    methods['/api/music/files'] = 'PUT';
     if (!(url.pathname in methods)) fail(404, 'NOT_FOUND', '接口不存在。');
     if (request.method !== methods[url.pathname]) return json({ error: { code: 'METHOD_NOT_ALLOWED', message: '不支持此请求方式。' } }, 405, { Allow: methods[url.pathname] });
 
@@ -385,12 +406,13 @@ export function createApp({ fetchImpl = (...args) => fetch(...args), now = () =>
     }
 
     const session = await auth(request, env);
-    if (request.method === 'POST') authorizeWrite(request, env, session);
+    if (request.method !== 'GET') authorizeWrite(request, env, session);
+    if (url.pathname === '/api/music/files') return handleMedia(request, env);
     if (url.pathname === '/auth/logout') return json({ ok: true }, 200, { 'Set-Cookie': cookie(SESSION_COOKIE, '', 0) });
     const token = await installationToken(env);
     if (url.pathname === '/api/state') {
       const [stored, repos] = await Promise.all([config(env, base, token), repositories(env, token)]);
-      return json({ ...stored, repositories: repos, user: { id: session.uid, login: session.login, name: session.name, avatarUrl: session.avatarUrl }, csrfToken: session.csrf });
+      return json({ ...stored, musicStorage: Boolean(env.MUSIC), repositories: repos, user: { id: session.uid, login: session.login, name: session.name, avatarUrl: session.avatarUrl }, csrfToken: session.csrf });
     }
     if (url.pathname === '/api/config') {
       const body = await bodyJson(request);

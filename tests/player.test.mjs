@@ -1,0 +1,191 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
+
+const source = await readFile(new URL('../web/player.js', import.meta.url), 'utf8');
+const audioUrl = id => `https://media.example.test/media/track-${id}.mp3`;
+const song = (id, extra = {}) => ({ id: `l${id}`, title: `Track ${id}`, artist: 'Artist', audioUrl: audioUrl(id), lyrics: '[00:01.00]Line one', ...extra });
+
+function harness(tracks, options = {}) {
+  const created = [], playResults = [], timers = new Map();
+  let timerId = 0;
+  class Element {
+    constructor(tag) {
+      this.tagName = tag.toUpperCase(); this.children = []; this.parentNode = null;
+      this.attributes = new Map(); this.events = new Map(); this.className = ''; this.hidden = false; this.disabled = false;
+      this.style = { setProperty() {}, removeProperty() {} };
+      this.classList = {
+        contains: name => this.className.split(/\s+/).includes(name),
+        add: (...names) => { this.className = [...new Set([...this.className.split(/\s+/).filter(Boolean), ...names])].join(' '); },
+        remove: (...names) => { this.className = this.className.split(/\s+/).filter(name => !names.includes(name)).join(' '); },
+        toggle: (name, force) => { const add = force ?? !this.classList.contains(name); this.classList[add ? 'add' : 'remove'](name); return add; }
+      };
+      this.clientHeight = 160; this.offsetHeight = 40; this.offsetTop = 0;
+      if (tag === 'audio') {
+        this.paused = true; this.error = null; this.duration = NaN; this.currentTime = 0;
+        this.readyState = 0; this.volume = 1; this.playCalls = 0; this.loadCalls = 0;
+        this.seekable = { length: 0, start: () => 0, end: () => this.duration };
+      }
+      created.push(this);
+    }
+    get parentElement() { return this.parentNode; }
+    set textContent(value) { this.replaceChildren(); this.text = String(value); }
+    get textContent() { return this.text || this.children.map(child => child.textContent).join(''); }
+    append(...nodes) { for (const node of nodes) { node.remove(); node.parentNode = this; this.children.push(node); } }
+    appendChild(node) { this.append(node); return node; }
+    replaceChildren(...nodes) { for (const node of [...this.children]) node.remove(); this.text = ''; this.append(...nodes); }
+    remove() { if (this.parentNode) { this.parentNode.children = this.parentNode.children.filter(node => node !== this); this.parentNode = null; } }
+    setAttribute(name, value) { this.attributes.set(name, String(value)); if (name === 'class') this.className = String(value); if (name === 'src') this.src = String(value); }
+    getAttribute(name) { return this.attributes.get(name) ?? null; }
+    removeAttribute(name) { this.attributes.delete(name); if (name === 'src') this.src = ''; }
+    addEventListener(name, callback) { if (!this.events.has(name)) this.events.set(name, new Set()); this.events.get(name).add(callback); }
+    removeEventListener(name, callback) { this.events.get(name)?.delete(callback); }
+    emit(name, fields = {}) { for (const callback of [...(this.events.get(name) || [])]) callback({ type: name, target: this, ...fields }); }
+    click() { if (!this.disabled) this.emit('click'); }
+    querySelectorAll(selector) {
+      const matches = node => selector.startsWith('.') ? node.classList.contains(selector.slice(1)) : selector.startsWith('#') ? node.id === selector.slice(1) : node.tagName.toLowerCase() === selector;
+      return this.children.flatMap(node => [...(matches(node) ? [node] : []), ...node.querySelectorAll(selector)]);
+    }
+    querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+    focus() {}
+    scrollTo(options) { this.scrollTop = options.top; }
+    play() { this.playCalls++; this.paused = false; return playResults.length ? playResults.shift() : Promise.resolve(); }
+    pause() { const changed = !this.paused; this.paused = true; if (changed) this.emit('pause'); }
+    load() { this.loadCalls++; }
+  }
+  const document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), createTextNode: text => { const node = new Element('#text'); node.textContent = text; return node; } };
+  const host = new Element('div'), overview = new Element('div'); overview.id = 'workspace-overview'; host.append(overview);
+  const schedule = callback => { const id = ++timerId; timers.set(id, callback); return id; };
+  const context = vm.createContext({ document, URL, console, location: { hostname: 'example.test', origin: 'https://example.test' },
+    setTimeout: schedule, clearTimeout: id => timers.delete(id), setInterval: schedule, clearInterval: id => timers.delete(id),
+    addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: true }) });
+  vm.runInContext(source, context, { filename: 'player.js' });
+  const instance = context.TerminalMusic.mount(host, { enabled: true, volume: 30, mode: 'list', showLyrics: true, tracks, ...options });
+  return { host, created, playResults, instance, get: selector => host.querySelector(selector), all: selector => host.querySelectorAll(selector),
+    audio: () => created.filter(node => node.tagName === 'AUDIO'), panel: () => host.querySelector('.tm-player') };
+}
+
+function setup(t, tracks, options) { const h = harness(tracks, options); t.after(() => h.instance?.destroy()); return h; }
+function assertPlaying(h, value) {
+  assert.equal(h.panel().classList.contains('tm-playing'), value);
+  assert.equal(h.get('.tm-play').getAttribute('aria-pressed'), String(value));
+}
+
+test('uploaded audio waits for a click and reports playback only after a media event', t => {
+  const h = setup(t, [song(123456)]);
+  assert.equal(h.audio().length, 0);
+  assert.equal(h.created.some(node => node.tagName === 'IFRAME'), false);
+  assert.equal(h.get('.tm-play').disabled, false);
+  h.get('.tm-play').click();
+  const audio = h.audio()[0];
+  assert.ok(audio);
+  assert.equal(audio.src, audioUrl(123456));
+  assert.equal(audio.playCalls, 1);
+  assert.equal(audio.volume, 0.3);
+  assertPlaying(h, false);
+  audio.emit('playing');
+  assertPlaying(h, true);
+  assert.equal(h.panel().classList.contains('tm-loading'), false);
+  assert.equal(h.created.some(node => node.tagName === 'IFRAME'), false);
+});
+
+test('timed lyrics highlight from media time and select the delayed timestamp', t => {
+  const h = setup(t, [song(123, { lyrics: '[00:01.00]First line\n[00:05.50]Second line\n[00:09.00]Third line', offset: 500 })]);
+  const rows = h.all('.tm-lyric-row');
+  assert.equal(rows.length, 3);
+  assert.equal(h.get('.tm-lyrics').hidden, false);
+  h.get('.tm-play').click();
+  const audio = h.audio()[0];
+  audio.duration = 120; audio.readyState = 1; audio.seekable.length = 1; audio.emit('loadedmetadata');
+  audio.currentTime = 1.4; audio.emit('timeupdate');
+  assert.equal(rows.some(row => row.getAttribute('aria-current') === 'true'), false);
+  audio.currentTime = 1.5; audio.emit('timeupdate');
+  assert.equal(rows[0].getAttribute('aria-current'), 'true');
+  audio.currentTime = 6.2; audio.emit('timeupdate');
+  assert.equal(rows[0].getAttribute('aria-current'), 'false');
+  assert.equal(rows[1].getAttribute('aria-current'), 'true');
+  rows[2].click();
+  assert.equal(audio.currentTime, 9.5);
+  assert.equal(rows[2].getAttribute('aria-current'), 'true');
+  assert.equal(rows[1].getAttribute('aria-current'), 'false');
+});
+
+test('plain lyrics preserve line breaks and do not create seek buttons', t => {
+  const lyrics = '海风经过窗口\n键盘轻轻作响\n今晚慢一点';
+  const h = setup(t, [song(123, { lyrics })]);
+  const box = h.get('.tm-lyrics');
+  assert.equal(box.hidden, false);
+  assert.equal(box.textContent, lyrics);
+  assert.equal(box.querySelectorAll('button').length, 0);
+  assert.equal(h.all('.tm-lyric-row').length, 0);
+  h.get('.tm-play').click();
+  const audio = h.audio()[0]; audio.emit('playing'); audio.currentTime = 12; audio.emit('timeupdate');
+  assert.equal(box.textContent, lyrics);
+  assertPlaying(h, true);
+});
+
+test('a media error leaves a retryable control and a fresh audio request', t => {
+  const h = setup(t, [song(123)]);
+  h.get('.tm-play').click();
+  const failed = h.audio()[0]; assert.ok(failed);
+  failed.error = { code: 4 }; failed.emit('error');
+  assertPlaying(h, false);
+  assert.equal(h.panel().classList.contains('tm-loading'), false);
+  assert.equal(h.get('.tm-play').disabled, false);
+  h.get('.tm-play').click();
+  const retried = h.audio().at(-1);
+  assert.notEqual(retried, failed);
+  assert.equal(retried.src, audioUrl(123));
+  assert.equal(retried.playCalls, 1);
+  retried.emit('playing'); assertPlaying(h, true);
+});
+
+test('changing tracks releases the old audio and ignores its late events', t => {
+  const h = setup(t, [song(123), song(456, { audioUrl: 'https://media.example.test/second.ogg' })]);
+  h.get('.tm-play').click();
+  const old = h.audio()[0]; assert.ok(old); old.emit('playing');
+  h.all('.tm-queue-item')[1].click();
+  const current = h.audio().at(-1);
+  assert.notEqual(current, old);
+  assert.equal(old.paused, true);
+  assert.equal(old.src, '');
+  assert.equal(old.parentNode, null);
+  assert.ok(old.loadCalls > 0);
+  assert.equal(current.src, 'https://media.example.test/second.ogg');
+  old.emit('playing'); old.emit('error');
+  assertPlaying(h, false);
+  current.emit('playing'); assertPlaying(h, true);
+});
+
+test('a rejected play promise from the previous track cannot stop the current track', async t => {
+  const h = setup(t, [song(123), song(456)]);
+  let rejectOld;
+  h.playResults.push(new Promise((_, reject) => { rejectOld = reject; }));
+  h.get('.tm-play').click();
+  assert.ok(h.audio()[0]);
+  h.all('.tm-queue-item')[1].click();
+  const current = h.audio().at(-1);
+  assert.equal(current.src, audioUrl(456)); current.emit('playing');
+  rejectOld(Object.assign(new Error('Old request failed'), { name: 'NotSupportedError' }));
+  await Promise.resolve(); await Promise.resolve();
+  assertPlaying(h, true);
+  assert.equal(h.panel().classList.contains('tm-loading'), false);
+  assert.equal(current.paused, false);
+  assert.equal(h.get('.tm-message').classList.contains('tm-error'), false);
+});
+
+test('disabled lyrics remain safe through metadata, playback, progress and track changes', t => {
+  const h = setup(t, [song(123), song(456, { lyrics: 'First plain line\nSecond plain line' })], { showLyrics: false });
+  assert.equal(h.all('.tm-lyric-row').length, 0);
+  assert.equal(h.get('.tm-lyrics').hidden, true);
+  h.get('.tm-play').click();
+  const first = h.audio()[0]; assert.ok(first);
+  first.duration = 120; first.readyState = 1; first.emit('loadedmetadata');
+  first.emit('playing'); first.currentTime = 12; first.emit('timeupdate');
+  assertPlaying(h, true);
+  first.emit('ended');
+  assert.equal(h.audio().at(-1).src, audioUrl(456));
+  assert.equal(h.all('.tm-lyric-row').length, 0);
+  assert.equal(h.get('.tm-lyrics').hidden, true);
+});
