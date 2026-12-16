@@ -1,4 +1,6 @@
-import { cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, cp, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
@@ -43,6 +45,53 @@ function xml(value) {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;');
 }
 
+const MEDIA_KEY = /^[a-f0-9]{64}\.(mp3|m4a|wav|ogg|flac|aac|jpg|png|webp)$/;
+
+async function referencedMedia(root, config, canonical) {
+  if (config.music?.enabled !== true) return [];
+  const prefix = new URL('media/', canonical).pathname;
+  const keys = new Set();
+  for (const track of config.music.tracks) {
+    for (const field of ['audioUrl', 'coverUrl']) {
+      const value = track[field];
+      if (!value) continue;
+      const url = new URL(value);
+      if (url.origin !== canonical.origin) continue;
+      // Inspect the original path as well: URL() normalizes ../ and backslashes.
+      const originalPath = value.trim().match(/^https:\/\/[^/?#]+([^?#]*)/i)?.[1] || '';
+      let decodedPath;
+      try { decodedPath = decodeURIComponent(originalPath); } catch { decodedPath = originalPath; }
+      if (![url.pathname, originalPath, decodedPath].some(candidate => candidate.startsWith(prefix))) continue;
+      const key = url.pathname.slice(prefix.length);
+      if (!url.pathname.startsWith(prefix) || originalPath !== url.pathname || decodedPath !== originalPath
+        || url.search || url.hash || !MEDIA_KEY.test(key)) {
+        throw new SyncError(`Invalid local music media URL in ${field}; expected ${canonical.href}media/<64hex>.<extension>.`);
+      }
+      keys.add(key);
+    }
+  }
+  if (!keys.size) return [];
+  const directory = path.join(root, 'media');
+  let directoryStat;
+  try { directoryStat = await lstat(directory); }
+  catch { throw new SyncError('Referenced local music media directory is missing or unreadable.'); }
+  if (directoryStat.isSymbolicLink() || !directoryStat.isDirectory()) throw new SyncError('Local media must be a regular directory, not a symbolic link.');
+  const realRoot = await realpath(root);
+  const expectedDirectory = path.join(realRoot, 'media');
+  if (await realpath(directory) !== expectedDirectory) throw new SyncError('Local media directory resolves outside the site checkout.');
+  const files = [];
+  for (const key of keys) {
+    const source = path.join(directory, key);
+    let info;
+    try { info = await lstat(source); }
+    catch { throw new SyncError(`Referenced local music media is missing or unreadable: media/${key}.`); }
+    if (info.isSymbolicLink() || !info.isFile()) throw new SyncError(`Local music media must be a regular file, not a symbolic link: media/${key}.`);
+    if (await realpath(source) !== path.join(expectedDirectory, key)) throw new SyncError(`Local music media resolves outside its permitted path: media/${key}.`);
+    files.push({ key, source });
+  }
+  return files;
+}
+
 export async function buildSite({
   root = defaultRoot,
   owner = process.env.GITHUB_OWNER || 'allexxex',
@@ -61,6 +110,7 @@ export async function buildSite({
   if (!(await stat(path.join(source, 'index.html'))).isFile()) throw new SyncError('web/index.html is required.');
   // No generated directory is touched until the complete public repository scan succeeds.
   const data = await createSiteData(config, { owner, siteRepository, adminUrl, token, fetchImpl, now });
+  const media = await referencedMedia(root, config, canonical);
   const revision = commitSha === undefined ? await currentCommit(root) : commitSha;
   if (revision !== null && !/^[a-f0-9]{40,64}$/i.test(revision)) throw new SyncError('Invalid deployment revision.');
   if (process.env.GITHUB_ACTIONS === 'true' && revision === null) throw new SyncError('The checkout revision is required for a production deployment.');
@@ -69,7 +119,24 @@ export async function buildSite({
   const backup = path.join(root, '.build-previous');
   let movedPrevious = false;
   try {
-    await cp(source, staging, { recursive: true, force: true, dereference: false, filter: entry => !path.relative(source, entry).split(path.sep).some(part => part.startsWith('.')) });
+    await cp(source, staging, { recursive: true, force: true, dereference: false, filter: entry => {
+      const parts = path.relative(source, entry).split(path.sep);
+      return parts[0].toLowerCase() !== 'media' && !parts.some(part => part.startsWith('.'));
+    } });
+    if (media.length) {
+      await mkdir(path.join(staging, 'media'));
+      for (const file of media) {
+        const destination = path.join(staging, 'media', file.key);
+        await copyFile(file.source, destination);
+        // Verify the actual staged bytes, so a changed source cannot publish an
+        // immutable URL whose content differs from its SHA-256 filename.
+        const hash = createHash('sha256');
+        for await (const chunk of createReadStream(destination)) hash.update(chunk);
+        if (hash.digest('hex') !== file.key.slice(0, 64)) {
+          throw new SyncError(`Local music media SHA-256 does not match its filename: media/${file.key}.`);
+        }
+      }
+    }
     await mkdir(path.join(staging, 'data'), { recursive: true });
     await writeFile(path.join(staging, 'data', 'site.json'), `${JSON.stringify(data, null, 2)}\n`, 'utf8');
     // This timestamp belongs to the generated publication artifact. A successful HTTP

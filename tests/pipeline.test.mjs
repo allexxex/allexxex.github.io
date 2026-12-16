@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSite } from '../scripts/build.mjs';
@@ -169,6 +170,128 @@ async function temporarySite(t) {
   await writeFile(path.join(root, 'content', 'site.json'), JSON.stringify(config()));
   return root;
 }
+
+const audioBytes = Buffer.from([255, 251, 0, 10, 13, 128, 254]);
+const coverBytes = Buffer.from([137, 80, 78, 71, 0, 255]);
+const audioKey = `${createHash('sha256').update(audioBytes).digest('hex')}.mp3`;
+const coverKey = `${createHash('sha256').update(coverBytes).digest('hex')}.png`;
+const unusedKey = `${'c'.repeat(64)}.wav`;
+function localPlaylist(siteUrl = 'https://allexxex.github.io/') {
+  return { enabled: true, mode: 'list', showLyrics: true, volume: 30, first: 'local', tracks: [
+    { id: 'local', title: 'Local song', artist: 'Artist', audioUrl: `${siteUrl}media/${audioKey}`,
+      coverUrl: `${siteUrl}media/${coverKey}`, lyrics: '[00:01.00]One line\nPlain second line', duration: 12, offset: 0 },
+  ] };
+}
+async function writePlaylist(root, music) {
+  await writeFile(path.join(root, 'content', 'site.json'), JSON.stringify(config({ music })));
+}
+const offlineBuild = (root, options = {}) => buildSite({ root, commitSha: 'a'.repeat(40), fetchImpl: async () => response([]), ...options });
+
+test('build copies only enabled referenced repository media as exact binary files', async t => {
+  const root = await temporarySite(t);
+  await mkdir(path.join(root, 'media'));
+  await mkdir(path.join(root, 'web', 'media'));
+  await writeFile(path.join(root, 'media', audioKey), audioBytes);
+  await writeFile(path.join(root, 'media', coverKey), coverBytes);
+  await writeFile(path.join(root, 'media', unusedKey), 'not referenced');
+  await writeFile(path.join(root, 'media', 'private-notes.txt'), 'never publish');
+  await writeFile(path.join(root, 'web', 'media', 'old-copy.txt'), 'never publish web/media');
+  const music = localPlaylist();
+  music.tracks.push({ ...music.tracks[0], id: 'repeat', coverUrl: '' });
+  await writePlaylist(root, music);
+  await offlineBuild(root);
+  assert.deepEqual((await readdir(path.join(root, 'dist', 'media'))).sort(), [audioKey, coverKey].sort());
+  assert.deepEqual(await readFile(path.join(root, 'dist', 'media', audioKey)), audioBytes);
+  assert.deepEqual(await readFile(path.join(root, 'dist', 'media', coverKey)), coverBytes);
+  const output = JSON.parse(await readFile(path.join(root, 'dist', 'data', 'site.json'), 'utf8'));
+  assert.deepEqual(output.music, music);
+});
+
+test('disabled playlists and external media links do not copy repository media or require local files', async t => {
+  const root = await temporarySite(t);
+  await writePlaylist(root, { ...localPlaylist(), enabled: false });
+  await offlineBuild(root);
+  await assert.rejects(readdir(path.join(root, 'dist', 'media')), { code: 'ENOENT' });
+  const music = localPlaylist('https://old-media.example/');
+  await writePlaylist(root, music);
+  await offlineBuild(root);
+  await assert.rejects(readdir(path.join(root, 'dist', 'media')), { code: 'ENOENT' });
+  const output = JSON.parse(await readFile(path.join(root, 'dist', 'data', 'site.json'), 'utf8'));
+  assert.equal(output.music.tracks[0].audioUrl, music.tracks[0].audioUrl);
+});
+
+test('referenced local media missing from the repository fails without replacing prior output', async t => {
+  const root = await temporarySite(t);
+  await mkdir(path.join(root, 'dist'));
+  await writeFile(path.join(root, 'dist', 'index.html'), 'previous site');
+  await writePlaylist(root, localPlaylist());
+  await assert.rejects(offlineBuild(root), /media directory is missing/);
+  await mkdir(path.join(root, 'media'));
+  await writeFile(path.join(root, 'media', audioKey), audioBytes);
+  await assert.rejects(offlineBuild(root), new RegExp(`missing.*${coverKey}`));
+  assert.equal(await readFile(path.join(root, 'dist', 'index.html'), 'utf8'), 'previous site');
+});
+
+test('local media URL names cannot escape the allowlist through traversal or encoded paths', async t => {
+  const root = await temporarySite(t);
+  for (const suffix of [
+    '../private.txt', `%2e%2e/private.txt`, `%2f${audioKey}`, `nested/${audioKey}`, `${'A'.repeat(64)}.mp3`,
+    `${'a'.repeat(63)}.mp3`, `${'a'.repeat(64)}.html`, `${audioKey}?copy=1`, `${audioKey}#part`, `..\\private.txt`,
+  ]) {
+    const music = localPlaylist();
+    music.tracks[0].audioUrl = `https://allexxex.github.io/media/${suffix}`;
+    await writePlaylist(root, music);
+    await assert.rejects(offlineBuild(root), /Invalid local music media URL/, suffix);
+  }
+});
+
+test('local media URL resolution respects the configured Pages subdirectory', async t => {
+  const root = await temporarySite(t);
+  const siteUrl = 'https://allexxex.github.io/portfolio/';
+  await mkdir(path.join(root, 'media'));
+  await writeFile(path.join(root, 'media', audioKey), audioBytes);
+  await writeFile(path.join(root, 'media', coverKey), coverBytes);
+  await writePlaylist(root, localPlaylist(siteUrl));
+  await offlineBuild(root, { siteUrl });
+  assert.deepEqual((await readdir(path.join(root, 'dist', 'media'))).sort(), [audioKey, coverKey].sort());
+});
+
+test('a media hash mismatch fails publication and retains the previous site', async t => {
+  const root = await temporarySite(t);
+  await mkdir(path.join(root, 'media'));
+  await mkdir(path.join(root, 'dist'));
+  await writeFile(path.join(root, 'dist', 'index.html'), 'previous site');
+  await writeFile(path.join(root, 'media', audioKey), 'different audio contents');
+  await writeFile(path.join(root, 'media', coverKey), coverBytes);
+  await writePlaylist(root, localPlaylist());
+  await assert.rejects(offlineBuild(root), /SHA-256 does not match its filename/);
+  assert.equal(await readFile(path.join(root, 'dist', 'index.html'), 'utf8'), 'previous site');
+  assert.equal((await readdir(root)).some(name => name.startsWith('.build-stage-')), false);
+});
+
+test('a symlinked media directory cannot expose files elsewhere in the checkout', async t => {
+  const root = await temporarySite(t);
+  const target = path.join(root, 'unpublished');
+  await mkdir(target);
+  await writeFile(path.join(target, audioKey), 'private audio');
+  await symlink(target, path.join(root, 'media'), process.platform === 'win32' ? 'junction' : 'dir');
+  await writePlaylist(root, localPlaylist());
+  await assert.rejects(offlineBuild(root), /regular directory, not a symbolic link/);
+});
+
+test('a symlinked media file cannot expose an unrelated file', async t => {
+  const root = await temporarySite(t);
+  await mkdir(path.join(root, 'media'));
+  const target = path.join(root, 'unpublished.txt');
+  await writeFile(target, 'private contents');
+  try { await symlink(target, path.join(root, 'media', audioKey), 'file'); }
+  catch (error) {
+    if (process.platform === 'win32' && ['EPERM', 'EACCES'].includes(error.code)) { t.skip('Creating file symlinks requires Windows developer mode; the directory junction test still runs.'); return; }
+    throw error;
+  }
+  await writePlaylist(root, localPlaylist());
+  await assert.rejects(offlineBuild(root), /regular file, not a symbolic link/);
+});
 
 test('incomplete pagination fails build and preserves prior output', async t => {
   const root = await temporarySite(t);

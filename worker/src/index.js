@@ -1,5 +1,6 @@
 import { validateMusic } from './music.js';
-import { handleMedia } from './media.js';
+import { isMediaKey, uploadMedia } from './media.js';
+import { contentsBody } from './github-upload.js';
 const API = 'https://api.github.com';
 const API_VERSION = '2022-11-28';
 const CONFIG_PATH = 'content/site.json';
@@ -248,16 +249,17 @@ export function createApp({ fetchImpl = (...args) => fetch(...args), now = () =>
   let pendingToken = null;
   const manualSyncTimes = new Map();
 
-  async function remote(url, options = {}) {
-    try { return await fetchImpl(url, { ...options, signal: AbortSignal.timeout(15000) }); }
+  async function remote(url, options = {}, timeout = 15000) {
+    try { return await fetchImpl(url, { ...options, signal: AbortSignal.timeout(timeout) }); }
     catch { fail(502, 'UPSTREAM_UNAVAILABLE', 'GitHub 服务暂时不可用，请稍后重试。'); }
   }
-  async function api(path, token, { method = 'GET', body } = {}) {
+  async function api(path, token, { method = 'GET', body, accept = 'application/vnd.github+json' } = {}) {
+    const stream = body instanceof ReadableStream;
     return remote(`${API}${path}`, {
-      method,
-      headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': API_VERSION, 'User-Agent': 'Allexxex-Profile-Admin', Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
+      method, redirect: 'manual',
+      headers: { Accept: accept, 'X-GitHub-Api-Version': API_VERSION, 'User-Agent': 'Allexxex-Profile-Admin', Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      ...(body === undefined ? {} : { body: stream ? body : JSON.stringify(body) }),
+    }, stream ? 90000 : 15000);
   }
   async function readJson(response) {
     try { return await response.json(); } catch { fail(502, 'INVALID_UPSTREAM_RESPONSE', 'GitHub 返回了无法读取的响应。'); }
@@ -346,10 +348,47 @@ export function createApp({ fetchImpl = (...args) => fetch(...args), now = () =>
     });
     requireOK(response);
   }
+  async function saveMedia(env, base, key, bytes) {
+    // Only server-generated SHA-256 names can reach this path. Never supply
+    // 'sha' on PUT: an existing file must not be replaced, even after a race.
+    if (!isMediaKey(key)) fail(400, 'INVALID_MEDIA', '媒体文件名无效。');
+    const token = await installationToken(env);
+    const path = `media/${key}`;
+    const endpoint = `${base}/contents/${path}`;
+    async function exists() {
+      const response = await api(endpoint + '?ref=main', token, { accept: 'application/vnd.github.object+json' });
+      if (response.status === 404) { await response.body?.cancel(); return false; }
+      requireOK(response);
+      const file = await readJson(response);
+      if (file.type !== 'file' || file.path !== path || file.size !== bytes.byteLength || !validSha(file.sha)) {
+        fail(409, 'MEDIA_CONFLICT', '仓库中已有不匹配的同名文件，未覆盖原文件。');
+      }
+      return true;
+    }
+    if (await exists()) return true;
+    const result = await api(endpoint, token, { method: 'PUT', body: contentsBody(bytes) });
+    if ([409, 422].includes(result.status)) {
+      await result.body?.cancel();
+      if (await exists()) return true;
+      fail(409, 'MEDIA_WRITE_CONFLICT', '未写入媒体，仓库可能正在更新，请稍后重试。');
+    }
+    requireOK(result);
+    const saved = await readJson(result);
+    if (result.status !== 201 || saved.content?.path !== path || !validSha(saved.content?.sha) || !validSha(saved.commit?.sha)) {
+      fail(502, 'MEDIA_WRITE_UNCONFIRMED', 'GitHub 尚未确认文件写入，请稍后重试。');
+    }
+    return true;
+  }
   async function route(request, env) {
     const url = new URL(request.url);
-    if (url.pathname.startsWith('/media/') && ['GET','HEAD','OPTIONS'].includes(request.method)) {
-      return handleMedia(request, env);
+    if (url.pathname.startsWith('/media/')) {
+      const key = url.pathname.slice('/media/'.length);
+      if (!isMediaKey(key)) fail(404, 'NOT_FOUND', '文件不存在。');
+      if (!['GET','HEAD'].includes(request.method)) return new Response(null, { status: 405, headers: {Allow:'GET, HEAD'} });
+      environment(env);
+      // An editor can preview just-uploaded files before the Pages build finishes.
+      const raw = `https://raw.githubusercontent.com/${env.GITHUB_OWNER}/${env.GITHUB_REPO}/main/media/${key}`;
+      return new Response(null, { status: 302, headers: { Location: raw, 'Cache-Control': 'no-store' } });
     }
     const isDynamic = url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/');
     if (!isDynamic) {
@@ -407,12 +446,14 @@ export function createApp({ fetchImpl = (...args) => fetch(...args), now = () =>
 
     const session = await auth(request, env);
     if (request.method !== 'GET') authorizeWrite(request, env, session);
-    if (url.pathname === '/api/music/files') return handleMedia(request, env);
+    if (url.pathname === '/api/music/files') {
+      return uploadMedia(request, (key, bytes) => saveMedia(env, base, key, bytes), env.PUBLIC_SITE_URL);
+    }
     if (url.pathname === '/auth/logout') return json({ ok: true }, 200, { 'Set-Cookie': cookie(SESSION_COOKIE, '', 0) });
     const token = await installationToken(env);
     if (url.pathname === '/api/state') {
       const [stored, repos] = await Promise.all([config(env, base, token), repositories(env, token)]);
-      return json({ ...stored, musicStorage: Boolean(env.MUSIC), repositories: repos, user: { id: session.uid, login: session.login, name: session.name, avatarUrl: session.avatarUrl }, csrfToken: session.csrf });
+      return json({ ...stored, musicStorage: true, musicStorageProvider: 'github', publicSiteUrl: env.PUBLIC_SITE_URL, repositories: repos, user: { id: session.uid, login: session.login, name: session.name, avatarUrl: session.avatarUrl }, csrfToken: session.csrf });
     }
     if (url.pathname === '/api/config') {
       const body = await bodyJson(request);

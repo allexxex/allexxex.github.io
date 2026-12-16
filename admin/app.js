@@ -62,6 +62,8 @@
       const result = await api('/api/state');
       state.preview = result.localPreview === true && location.hostname === '127.0.0.1';
       state.musicStorage = Boolean(result.musicStorage);
+      state.musicStorageProvider = text(result.musicStorageProvider);
+      state.publicSiteUrl = safeUrl(result.publicSiteUrl) || '';
       if (state.preview) {
         document.querySelector('.private-pill').textContent = '● 本机预览';
         document.querySelector('.admin-footer').textContent = '本机预览 · 不连接 GitHub 写入和云端存储';
@@ -103,7 +105,7 @@
     $('sync-minutes').value = String(config.sync.minutes || 60); $('auto-publish').checked = Boolean(config.sync.autoPublish); $('include-releases').checked = Boolean(config.sync.includeReleases); $('exclude-forks').checked = Boolean(config.sync.excludeForks); $('exclude-archived').checked = Boolean(config.sync.excludeArchived);
     $('excluded-names').value = Array.isArray(config.sync.excludedNames) ? config.sync.excludedNames.join('\n') : '';
     renderLinks(); renderRepositories();
-    music.mount(config, state.musicStorage, state.preview);
+    music.mount(config, state.musicStorage, state.preview, { provider: state.musicStorageProvider, publicSiteUrl: state.publicSiteUrl });
   }
   function updateAccent(value) { if (!/^#[0-9a-f]{6}$/i.test(value)) return; $('accent-picker').value = value; $('accent-preview').style.color = value; $('accent-preview').style.borderColor = value + '45'; $('accent-preview').style.background = value + '18'; }
   function renderLinks() {
@@ -166,7 +168,7 @@
     // Estimate the formatted GitHub file with final media addresses before uploading.
     const projected = JSON.stringify(c, (key, value) => {
       if ((key === 'audioUrl' || key === 'coverUrl') && typeof value === 'string' && value.startsWith('pending:')) {
-        return location.origin + '/media/' + '0'.repeat(64) + '.flac';
+        return (state.preview || !state.publicSiteUrl ? location.origin : new URL(state.publicSiteUrl).origin) + '/media/' + '0'.repeat(64) + '.flac';
       }
       return value;
     }, 2);

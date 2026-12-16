@@ -34,8 +34,9 @@ window.createMusicEditor = function createMusicEditor({ api, changed }) {
   const $ = id => document.getElementById(id);
   const limit = 200, pageSize = 8;
   const types = {mp3:'audio/mpeg', m4a:'audio/mp4', wav:'audio/wav', ogg:'audio/ogg', flac:'audio/flac', aac:'audio/aac', png:'image/png', jpg:'image/jpeg', jpeg:'image/jpeg', webp:'image/webp'};
-  const staged = new Map();
-  let cfg, storage, preview, active, page = 0, reading = false;
+  const staged = new Map(), uploadedPreviews = new Map(), retainedUrls = new Set();
+  const mediaPath = /^\/media\/([a-f0-9]{64}\.(?:mp3|m4a|wav|ogg|flac|aac|jpg|png|webp))$/;
+  let cfg, storage, preview, publicOrigin = '', provider = '', storageIssue = '', active, page = 0, reading = false;
   const node = (tag, cls, text) => {
     const n = document.createElement(tag); n.className = cls;
     if (text !== undefined) n.textContent = text;
@@ -65,12 +66,31 @@ window.createMusicEditor = function createMusicEditor({ api, changed }) {
   function source(value) {
     if (!value) return '';
     if (staged.has(value)) return staged.get(value).url;
+    if (uploadedPreviews.has(value)) return uploadedPreviews.get(value);
     try {
       const u = new URL(value);
-      if (u.protocol === 'https:' && !u.username && !u.password) return u.href;
-      if (preview && u.origin === location.origin && u.pathname.startsWith('/media/')) return u.href;
+      if (u.username || u.password) return '';
+      if (u.protocol === 'https:') {
+        const match = mediaPath.exec(u.pathname);
+        if (!preview && provider === 'github' && u.origin === publicOrigin && match && !u.search && !u.hash) {
+          // The Worker can read the committed file before the next Pages release.
+          return new URL('/media/' + match[1], location.origin).href;
+        }
+        return u.href;
+      }
+      if (preview && location.hostname === '127.0.0.1' && u.protocol === 'http:' && u.origin === location.origin && mediaPath.test(u.pathname) && !u.search && !u.hash) return u.href;
     } catch {}
     return '';
+  }
+  function uploadedUrl(result) {
+    try {
+      if (!result || typeof result.url !== 'string' || result.url !== result.url.trim()) throw Error();
+      const u = new URL(result.url), match = mediaPath.exec(u.pathname);
+      const expectedOrigin = preview ? location.origin : publicOrigin;
+      const expectedProtocol = preview ? 'http:' : 'https:';
+      if (!storage || !expectedOrigin || u.protocol !== expectedProtocol || u.origin !== expectedOrigin || u.username || u.password || u.search || u.hash || !match || result.key !== match[1]) throw Error();
+      return u.href;
+    } catch { throw Error('无法确认上传的文件地址。请刷新后台后重新选择文件并保存。'); }
   }
   function art(value) {
     const box = node('span','song-art'), url = source(value);
@@ -247,7 +267,7 @@ window.createMusicEditor = function createMusicEditor({ api, changed }) {
     }
     const actions=node('div','music-between');
     actions.append(button('从歌单移除',()=>{
-      if(!confirm('从首页歌单移除《'+t.title+'》？已上传的文件会保留。'))return;
+      if(!confirm('从首页歌单移除《'+t.title+'》？'+(preview?'已保存的本机文件会保留。':'已上传的文件仍会保留在公开 GitHub 仓库。')))return;
       release(t.audioUrl);release(t.coverUrl);cfg.tracks=cfg.tracks.filter(row=>row!==t);
       if(cfg.first===t.id)cfg.first=cfg.tracks[0]?.id||'';
       active='';changed();render();
@@ -285,12 +305,21 @@ window.createMusicEditor = function createMusicEditor({ api, changed }) {
     cfg.tracks.slice(page*pageSize,(page+1)*pageSize).forEach((t,i)=>box.append(rowFor(t,page*pageSize+i)));
     pages('music-pages',count,page,p=>{page=p;active='';render();box.scrollIntoView({block:'start'});});
   }
-  function mount(config, hasStore, isPreview) {
+  function mount(config, hasStore, isPreview, details = {}) {
     for (const key of staged.keys()) release(key);
-    page=0;active='';storage=hasStore;preview=isPreview;
+    for (const url of retainedUrls) URL.revokeObjectURL(url);
+    retainedUrls.clear(); uploadedPreviews.clear();
+    page=0;active='';preview=isPreview === true && location.hostname === '127.0.0.1';
+    provider=details.provider || ''; publicOrigin='';
+    try { const url=new URL(details.publicSiteUrl); if(url.protocol==='https:'&&!url.username&&!url.password)publicOrigin=url.origin; } catch {}
+    storageIssue=preview ? (hasStore?'':'本机文件保存服务暂不可用，请重新打开本机预览。') :
+      provider!=='github' ? '后台音乐保存接口已更新，请刷新后台后重试。' :
+      !publicOrigin ? '后台尚未返回公开主页地址，请刷新后台后重试。' :
+      !hasStore ? 'GitHub 音乐文件保存暂不可用，请刷新后台后重试。' : '';
+    storage=Boolean(hasStore)&&!storageIssue;
     cfg=config.music??={enabled:false,mode:'list',showLyrics:true,volume:30,first:'',tracks:[]};
-    if(preview)$('music-caption').textContent='本机预览 · 歌单与音频只保留在本机预览服务内，不会发布到 GitHub 或 Cloudflare。';
-    $('storage-hint').textContent=preview?'仅在本机试听；保存后可在本机主页查看。':storage?'保存配置时会先上传并公开文件。请只选可公开分享的音乐。刷新前请先保存。':'可先在浏览器试听。后台尚未绑定 MUSIC 存储桶，暂不能保存本地文件。';
+    $('music-caption').textContent=preview?'本机预览 · 歌单与音频只保留在本机预览服务内，不会写入 GitHub 或发布到线上。':'保存时，音频与封面写入公开 GitHub 仓库，歌词保存在配置中。发布完成后，访客可播放歌单。';
+    $('storage-hint').textContent=storageIssue || (preview?'仅在本机试听；保存后可在本机主页查看。':'请只选择可公开分享的文件。移出歌单后，文件仍保留在仓库。未保存的文件需在刷新后重新选择。');
     for (const [id,key] of [['music-enabled','enabled'],['music-lyrics','showLyrics'],['music-volume','volume'],['music-mode','mode']]) {
       const input=$(id),toggle=input.type==='checkbox';
       if(toggle)input.checked=cfg[key];else input.value=cfg[key];
@@ -306,7 +335,7 @@ window.createMusicEditor = function createMusicEditor({ api, changed }) {
       if(!Number.isInteger(t.offset)||Math.abs(t.offset)>60000)return '《'+t.title+'》的歌词延时范围为正负 60 秒。';
       for(const key of [t.audioUrl,t.coverUrl]){
         if(key&&!source(key))return '《'+t.title+'》的本地文件已失效，请重新选择。';
-        if(staged.has(key)&&!storage)return '暂不能保存本地音乐和封面，请先在 Worker 绑定 MUSIC 存储桶。';
+        if(staged.has(key)&&!storage)return storageIssue;
       }
     }
     return '';
@@ -314,13 +343,17 @@ window.createMusicEditor = function createMusicEditor({ api, changed }) {
   async function upload(){
     for(const t of cfg.tracks)for(const prop of ['audioUrl','coverUrl']){
       const key=t[prop],item=staged.get(key);if(!item)continue;
+      if(!storage)throw Error(storageIssue);
       message('正在保存《'+t.title+'》…');
       try{
         const result=await api('/api/music/files',{method:'PUT',body:item.file,headers:{'Content-Type':item.type}});
-        if(!source(result.url)||new URL(result.url).origin!==location.origin)throw Error('无法确认上传的文件地址。');
-        t[prop]=result.url;release(key);changed();
+        const url=uploadedUrl(result);
+        t[prop]=url;
+        // Keep this tab's selected file playable while the public release is pending.
+        staged.delete(key); uploadedPreviews.set(url,item.url); retainedUrls.add(item.url);
+        changed();
       } catch(err){message(err.message,true);throw err;}
     }
   }
-  return {mount,validate,upload,saved(){message(preview?'已更新本机预览。':'已保存，请等待主页发布。');render();}};
+  return {mount,validate,upload,saved(){message(preview?'已更新本机预览。':'已保存到 GitHub，请等待主页发布。');render();}};
 };

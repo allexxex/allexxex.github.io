@@ -99,7 +99,7 @@ test('limits are enforced before reading declared oversized files and during unk
   assert.equal((await upload(wav(), 'audio/wav', bucket, { 'Content-Length': '2' })).status, 400);
 });
 
-test('missing binding and R2 failures return real unavailable errors without claiming an upload', async () => {
+test('missing preview storage and failed writes return unavailable errors without claiming an upload', async () => {
   assert.equal((await upload(wav(), 'audio/wav', undefined)).status, 503);
   for (const bucket of [{ put: async () => { throw new Error('sensitive internal message'); } }, { put: async () => null }]) {
     const response = await upload(wav(), 'audio/wav', bucket);
@@ -107,7 +107,7 @@ test('missing binding and R2 failures return real unavailable errors without cla
     const body = await response.json(); assert.ok(body.error); assert.equal(body.url, undefined);
     assert.doesNotMatch(body.error, /sensitive/);
   }
-  const response = await read(KEY, { head: async () => { throw new Error('R2 unavailable'); } });
+  const response = await read(KEY, { head: async () => { throw new Error('Preview unavailable'); } });
   assert.equal(response.status, 503); assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*');
 });
 

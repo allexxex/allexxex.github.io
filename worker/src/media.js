@@ -17,6 +17,7 @@ const TYPES = {
 };
 const CONTENT_TYPES = Object.fromEntries(Object.values(TYPES));
 const KEY = /^[a-f0-9]{64}\.(mp3|m4a|wav|ogg|flac|aac|jpg|png|webp)$/;
+export const isMediaKey = key => typeof key === 'string' && KEY.test(key);
 const ascii = (bytes, offset, value) => [...value].every((char, index) => bytes[offset + index] === char.charCodeAt(0));
 const u32 = (bytes, offset, little = false) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(offset, little);
 const u16 = (bytes, offset, little = false) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint16(offset, little);
@@ -171,7 +172,7 @@ function error(message, status, headers = {}) {
   });
 }
 
-async function upload(request, bucket) {
+export async function uploadMedia(request, put, publicBase = new URL('/', request.url).href) {
   const type = (request.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
   const format = Object.hasOwn(TYPES, type) ? TYPES[type] : null;
   if (!format) return error('仅支持 MP3、M4A、WAV、OGG、FLAC、AAC 音频或 JPG、PNG、WebP 封面。', 415);
@@ -184,6 +185,8 @@ async function upload(request, bucket) {
   if (Number(declared) > limit) return sizeError();
   if (!request.body) return error('请选择非空文件。', 400);
   const reader = request.body.getReader();
+  // Browser uploads normally include a length. Allocate their binary buffer once.
+  const fixed = declared === null ? null : new Uint8Array(Number(declared));
   const chunks = [];
   let size = 0;
   try {
@@ -192,7 +195,10 @@ async function upload(request, bucket) {
       if (done) break;
       size += value.byteLength;
       if (size > limit) { await reader.cancel(); return sizeError(); }
-      chunks.push(value);
+      if (fixed) {
+        if (size > fixed.byteLength) { await reader.cancel(); return error('文件长度与请求不一致，请重新上传。', 400); }
+        fixed.set(value, size - value.byteLength);
+      } else chunks.push(value);
     }
   } catch {
     return error('文件读取失败，请重新上传。', 400);
@@ -201,16 +207,18 @@ async function upload(request, bucket) {
   }
   if (!size) return error('请选择非空文件。', 400);
   if (declared !== null && Number(declared) !== size) return error('文件长度与请求不一致，请重新上传。', 400);
-  const bytes = new Uint8Array(size);
+  const bytes = fixed || new Uint8Array(size);
   let offset = 0;
   for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  chunks.length = 0;
   if (!validSignature(bytes, extension)) return error('文件内容与所选音频或图片格式不符，或文件已损坏。', 415);
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   const hash = [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, '0')).join('');
   const key = `${hash}.${extension}`;
-  const saved = await bucket.put(key, bytes, { sha256: digest, httpMetadata: { contentType, cacheControl: CACHE_CONTROL } });
+  const saved = await put(key, bytes, { sha256: digest, httpMetadata: { contentType, cacheControl: CACHE_CONTROL } });
   if (!saved) return error('文件未能保存，请稍后重试。', 503);
-  return new Response(JSON.stringify({ key, url: new URL(`/media/${key}`, request.url).href }), {
+  const root = new URL(publicBase.replace(/\/?$/, '/'));
+  return new Response(JSON.stringify({ key, url: new URL(`media/${key}`, root).href }), {
     status: 201, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
   });
 }
@@ -269,6 +277,7 @@ async function read(request, bucket, key) {
   return new Response(object.body, { status: range ? 206 : 200, headers });
 }
 
+// Local preview only. Production uses GitHub Contents and the Pages artifact.
 export async function handleMedia(request, env) {
   const path = new URL(request.url).pathname;
   const isUpload = path === '/api/music/files';
@@ -279,9 +288,9 @@ export async function handleMedia(request, env) {
   if ((isUpload && request.method !== 'PUT') || (isPublic && !['GET', 'HEAD'].includes(request.method))) {
     return error('不支持此请求方法。', 405, { ...(isPublic ? PUBLIC_HEADERS : {}), Allow: isUpload ? 'PUT' : 'GET, HEAD, OPTIONS' });
   }
-  if (!env.MUSIC) return error('媒体存储尚未配置，请先绑定 Cloudflare R2 MUSIC 存储桶。', 503, isPublic ? PUBLIC_HEADERS : {});
+  if (!env.MUSIC) return error('预览媒体存储不可用。', 503, isPublic ? PUBLIC_HEADERS : {});
   try {
-    return isUpload ? await upload(request, env.MUSIC) : await read(request, env.MUSIC, key);
+    return isUpload ? await uploadMedia(request, env.MUSIC.put.bind(env.MUSIC)) : await read(request, env.MUSIC, key);
   } catch {
     return error('媒体存储暂时不可用，请稍后重试。', 503, isPublic ? PUBLIC_HEADERS : {});
   }

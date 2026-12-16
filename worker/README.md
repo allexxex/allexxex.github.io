@@ -25,12 +25,14 @@ The site repository must contain a valid v1 config at `content/site.json` before
 | `GET /auth/login` | Redirects to GitHub with a signed 10-minute state cookie. |
 | `GET /auth/callback` | Exchanges the code, checks the numeric account ID, and sets an 8-hour signed session. |
 | `POST /auth/logout` | Clears the session cookie; requires same-origin and CSRF checks. |
-| `GET /api/state` | Returns `{config, sha, repositories, user, csrfToken}`. |
+| `GET /api/state` | Returns `{config, sha, repositories, user, csrfToken, musicStorage, musicStorageProvider, publicSiteUrl}`. |
+| `PUT /api/music/files` | Accepts raw audio up to 30 MiB or a cover up to 4 MiB. Returns `{key,url}` for a new or reused GitHub file. |
+| `GET /media/<key>` or `HEAD /media/<key>` | Public redirect to the repository's raw media file for editor previews. |
 | `GET /api/status` | Returns Pages workflow status and public artifact verification fields. |
 | `POST /api/config` | Accepts `{config, sha}`; saves only `content/site.json` using SHA optimistic locking. |
 | `POST /api/sync` | Accepts `{}`; sends a `repository_dispatch` event named `site-sync`, returning HTTP 202. |
 
-Every API endpoint requires a valid signed session. Every POST additionally requires an exact `Origin` match and `X-CSRF-Token` matching the session. JSON is bounded to 256 KiB. Session and OAuth cookies use `Secure; HttpOnly; SameSite=Lax; Path=/` with the `__Host-` prefix. OAuth and installation tokens are never returned to the browser.
+Every `/api/` endpoint requires a valid signed session. POST and PUT also require an exact `Origin` match and `X-CSRF-Token` matching the session. JSON requests are bounded to 256 KiB. Session and OAuth cookies use `Secure; HttpOnly; SameSite=Lax; Path=/` with the `__Host-` prefix. OAuth and installation tokens are never returned to the browser.
 
 Errors use `{error:{code,message}}`. An expired or absent session returns 401. Stale configuration or a conflicting GitHub write returns 409 `CONFIG_CONFLICT`; the client must keep its unsaved draft and resolve it rather than silently overwriting. A blocked branch rule is not bypassed.
 
@@ -41,6 +43,8 @@ Project overrides may contain only the fields being edited. Missing display stri
 `user` contains `{id, login, name, avatarUrl}`. All text stays JSON data. The admin must render content with `textContent` or equivalent escaping, never interpolate it into HTML. Config links and image URLs are limited to HTTPS. The backend never fetches user-supplied asset URLs.
 
 ## Workflow and publishing contract
+
+Uploads are individual commits to the public repository under `media/<sha256>.<ext>` on `main`. The Worker validates the file type and computes the key. Keep media uploads outside the workflow push filters so only the final configuration save with the playlist and lyrics triggers publication. The build verifies and copies only files referenced by the enabled playlist. Removing a track or interrupting a save leaves committed uploads in the public repository.
 
 The Pages workflow must be `.github/workflows/pages.yml`, on the default branch, and accept `repository_dispatch` with type `site-sync`. A config save uses a GitHub App installation token, so its push can trigger the existing Pages workflow. Save does not send another dispatch.
 

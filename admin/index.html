@@ -79,13 +79,13 @@
           </section>
           <section id="music" class="panel" aria-labelledby="music-title">
             <div class="panel-heading"><div><p class="eyebrow">MUSIC LIBRARY</p><h2 id="music-title">歌单管理 <span id="music-count" class="count-pill">0</span></h2></div><span class="section-number">05</span></div>
-            <p class="section-description" id="music-caption">添加本地音乐与歌词。保存后，主页访客可以播放歌单中的曲目。</p>
+            <p class="section-description" id="music-caption">保存时，音频与封面写入公开 GitHub 仓库，歌词保存在配置中。发布完成后，访客可播放歌单。</p>
             <div class="music-source">
               <div id="music-local">
                 <label class="music-drop" id="music-drop">
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3M7 8l5-5 5 5M4 15v5h16v-5"/></svg>
                   <strong>选择或拖入音乐和歌词</strong>
-                  <span>可多选 MP3、M4A、WAV、OGG、FLAC、AAC，每首不超过 30 MB</span>
+                  <span>可多选 MP3、M4A、WAV、OGG、FLAC、AAC，每首不超过 30 MiB</span>
                   <span class="lyrics-tip">同名 .lrc 或 .txt 会自动配对，例如 海风.mp3 和 海风.lrc</span>
                   <input type="file" id="audio-files" aria-label="选择本地音乐和歌词文件" accept=".mp3,.m4a,.wav,.ogg,.flac,.aac,.lrc,.txt" multiple>
                 </label>

@@ -7,11 +7,6 @@ directory = "../admin"
 binding = "ASSETS"
 run_worker_first = ["/api/*", "/auth/*", "/media/*"]
 
-# Optional. Bind a dedicated private R2 bucket for site audio and covers.
-# [[r2_buckets]]
-# binding = "MUSIC"
-# bucket_name = "allexxex-site-music"
-
 [triggers]
 crons = ["*/30 * * * *"]
 

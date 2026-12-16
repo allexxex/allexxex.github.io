@@ -1,5 +1,5 @@
 // Local-only UI preview. Configuration and uploaded files live in process memory.
-// No GitHub credentials, repository writes, deployments, or R2 account are used.
+// No GitHub credentials, repository writes, or deployments are used.
 import { createServer } from 'node:http';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, extname, resolve, sep } from 'node:path';

@@ -25,7 +25,8 @@
 web/                 公开网站静态界面
 admin/               管理后台静态界面
 worker/              登录、配置保存、同步调度接口
-content/site.json    个人介绍和项目展示配置
+content/site.json    个人介绍、项目展示、歌单及歌词
+media/               首次上传时创建，按文件 SHA-256 保存音频和封面
 scripts/             公开仓库同步与构建
 tests/               同步与构建测试
 .github/workflows/    GitHub Pages 发布工作流
@@ -57,7 +58,11 @@ Worker 部署资源与完整环境说明见 [worker/README.md](worker/README.md)
 
 在工作区「05 歌单管理」选择或拖入本地音乐，最多可添加 200 首。将同名音频和歌词一起拖入，例如 `海风.mp3` 与 `海风.lrc`，即可自动配对。已有歌词不会自动覆盖。也可展开「编辑」，更换音频、封面或歌词，或直接粘贴文字。LRC 时间戳支持同步滚动、高亮和点击定位，纯文本按原换行展示。建议将歌词文件保存为 UTF-8。
 
-音频上限为每首 30 MiB，封面上限为每张 4 MiB。歌词与其他设置共用 256 KiB 配置空间。正式环境需在 Worker 绑定专用 R2 存储桶 `MUSIC`，示例见 `worker/wrangler.example.toml`。保留 `/media/*` 路由。保存时先上传文件，再将配置写入公开的 GitHub 仓库。只选择可公开分享的文件与歌词。移除曲目或关闭播放器后，已上传的媒体仍可通过原地址访问，需要彻底下架时另行清理 R2。
+音频上限为每首 30 MiB，封面上限为每张 4 MiB。歌词与其他设置共用 256 KiB 配置空间。请留意 [GitHub Pages 的网站大小和流量限制](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits)。
+
+点击保存后，后台先把音频和封面逐个提交到公开仓库的 `media/`，相同文件会复用。歌词随歌单写入 `content/site.json`，这次配置提交会触发发布。保留 Worker 的 `/media/*` 路由用于后台试听。发布时只复制已启用歌单引用的文件，并校验其 SHA-256。首页从 GitHub Pages 直接播放。
+
+只上传有权公开分享的内容。即使配置保存中断、移除曲目或关闭播放器，已提交的文件也会留在公开仓库中。删除仓库当前版本的文件也不会清除 Git 历史。
 
 本机联调时，先运行 `node scripts/build.mjs` 生成仓库快照，再执行 `node scripts/preview.mjs`，打开 [本机歌单管理](http://127.0.0.1:4193/#music) 或 [本机主页](http://127.0.0.1:4193/site/)。保存的配置与音频仅驻留在预览进程内存，重启后清空。浏览器可能保留未保存的文字草稿，刷新后需重新选择尚未保存的本地文件。
 
@@ -81,7 +86,7 @@ Cloudflare 每 30 分钟触发调度；后台可选每 30 分钟、每小时或�
 
 ## 发布与回退
 
-后台只修改 `content/site.json`，不会修改项目源码或工作流。每次保存产生 Git 提交，历史内容可以通过 Git 回退，再重新发布。
+后台仅写入 `content/site.json` 和 `media/` 下的媒体文件。回退配置时，请确认歌单引用的媒体也存在于对应版本。
 
 `dist/deployment.json` 记录实际构建提交 `commitSha`、版本构建时间 `builtAt` 和数据同步时间 `syncedAt`；`builtAt` 不表示完成上线。后台从线上读取该文件并比较提交 SHA，结合 GitHub Pages 工作流确认发布状态。
 

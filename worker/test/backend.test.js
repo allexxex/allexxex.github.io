@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync, webcrypto, verify } from 'node:crypto';
+import { createHash, generateKeyPairSync, webcrypto, verify } from 'node:crypto';
 import { createApp, privateKeyDer, signValue, validateConfig, verifyValue } from '../src/index.js';
 
 const NOW = Date.parse('2026-12-13T00:00:00Z');
@@ -47,7 +47,7 @@ test('local playlist schema requires audio and preserves timed or plain-text lyr
     assert.throws(()=>config(patch), err=>err.code==='INVALID_CONFIG');
   }
 });
-test('local uploads require a signed in editor and CSRF and make no GitHub requests', async () => {
+test('unauthenticated, cross-site and malformed uploads never reach GitHub', async () => {
   let remoteCalls = 0;
   const app=createApp({now:()=>NOW,fetchImpl:async () => { remoteCalls++; throw new Error('Unexpected network request'); }});
   const cookie=await authCookie(), origin=ENV.APP_ORIGIN, csrf=sessionPayload().csrf;
@@ -55,7 +55,7 @@ test('local uploads require a signed in editor and CSRF and make no GitHub reque
   assert.equal((await app.fetch(request(path,{method}),ENV)).status,401);
   assert.equal((await app.fetch(request(path,{method,origin,cookie}),ENV)).status,403);
   assert.equal((await app.fetch(request(path,{method,origin:'https://other.test',cookie,csrf}),ENV)).status,403);
-  assert.equal((await app.fetch(request('/api/music/files',{method:'PUT',origin,cookie,csrf}),ENV)).status,503);
+  assert.equal((await app.fetch(request('/api/music/files',{method:'PUT',origin,cookie,csrf}),ENV)).status,415);
   assert.equal(remoteCalls, 0);
 });
 const response = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
@@ -77,7 +77,7 @@ function backend(options = {}) {
   const calls = [];
   const fetchImpl = async (input, init = {}) => {
     const url = new URL(input);
-    const body = init.body ? JSON.parse(init.body) : null;
+    const body = init.body instanceof ReadableStream ? await new Response(init.body).json() : init.body ? JSON.parse(init.body) : null;
     calls.push({ url: url.href, pathname: url.pathname, method: init.method ?? 'GET', body, headers: init.headers });
     if (options.fetchOverride) {
       const result = await options.fetchOverride(url, init, calls);
@@ -109,6 +109,62 @@ function backend(options = {}) {
 async function writeRequest(path, body, extra = {}) {
   return request(path, { method: 'POST', body, cookie: await authCookie(), csrf: sessionPayload().csrf, origin: ENV.APP_ORIGIN, ...extra });
 }
+
+function sampleAudio() {
+  const audio = Buffer.alloc(1024 * 1024 + 3, 29);
+  audio.write('RIFF'); audio.writeUInt32LE(audio.length - 8, 4); audio.write('WAVEfmt ', 8);
+  audio.writeUInt32LE(16, 16); audio.writeUInt16LE(1, 20); audio.writeUInt16LE(1, 22);
+  audio.writeUInt32LE(16000, 24); audio.write('data', 36); audio.writeUInt32LE(audio.length - 44, 40);
+  return audio;
+}
+async function submitAudio(app, bytes) {
+  return app.fetch(new Request(ENV.APP_ORIGIN + '/api/music/files?path=README.md', {
+    method: 'PUT', body: bytes, headers: {
+      Cookie: await authCookie(), Origin: ENV.APP_ORIGIN, 'X-CSRF-Token': sessionPayload().csrf,
+      'Content-Type': 'audio/wav', 'Content-Length': String(bytes.length),
+    },
+  }), ENV);
+}
+test('uploads a binary file to the dedicated repository path, returning the Pages URL and skipping repeat writes', async () => {
+  const bytes = sampleAudio();
+  const key = createHash('sha256').update(bytes).digest('hex') + '.wav';
+  const path = 'media/' + key;
+  const file = { type: 'file', path, size: bytes.length, sha: NEW_SHA };
+  let stored = false;
+  const { app, calls } = backend({fetchOverride: (url, init) => {
+    if (url.pathname !== BASE + '/contents/' + path) return;
+    if (init.method === 'GET') return stored ? response(file) : response({}, 404);
+    stored = true;
+    return response({content:file, commit:{sha:COMMIT_SHA}}, 201);
+  }});
+  for (let i = 0; i < 2; i++) {
+    const result = await submitAudio(app, bytes);
+    assert.equal(result.status, 201);
+    assert.deepEqual(await result.json(), {key, url: ENV.PUBLIC_SITE_URL + path});
+  }
+  const writes = calls.filter(c => c.method === 'PUT');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].pathname, BASE + '/contents/' + path);
+  assert.equal(writes[0].body.branch, 'main');
+  assert.equal(writes[0].body.sha, undefined);
+  assert.equal(writes[0].body.content, bytes.toString('base64'));
+  assert.equal(calls.filter(c => c.url.endsWith('?ref=main')).length, 2);
+  const preview = await app.fetch(request('/' + path), ENV);
+  assert.equal(preview.status, 302);
+  assert.equal(preview.headers.get('location'), 'https://raw.githubusercontent.com/allexxex/allexxex.github.io/main/' + path);
+  assert.equal((await app.fetch(request('/media/site.json'),ENV)).status,404);
+});
+
+test('GitHub conflicts, bad metadata and failed writes do not report a successful media upload', async () => {
+  for (const status of [403, 409, 422, 201]) {
+    const { app } = backend({fetchOverride: (url, init) => {
+      if (url.pathname.startsWith(BASE + '/contents/media/')) return response({message:'sensitive upstream text'},init.method === 'GET' ? 404 : status);
+    }});
+    const result = await submitAudio(app, sampleAudio());
+    assert.equal(result.status, [409,422].includes(status) ? 409 : 502);
+    assert.doesNotMatch(await result.text(), /sensitive upstream text|mock-install-token|https:/);
+  }
+});
 
 test('valid schema preserves optional empty presentation fields and Unicode', () => {
   const result = validateConfig(CONFIG);
@@ -275,6 +331,9 @@ test('state returns a complete public repository list and never exposes GitHub t
   assert.equal(data.sha, SHA);
   assert.equal(data.user.id, '789');
   assert.equal(data.csrfToken, sessionPayload().csrf);
+  assert.equal(data.musicStorage, true);
+  assert.equal(data.musicStorageProvider, 'github');
+  assert.equal(data.publicSiteUrl, ENV.PUBLIC_SITE_URL);
   assert.equal(JSON.stringify(data).includes('mock-install-token'), false);
   const issuance = calls.find((call) => call.pathname.includes('access_tokens'));
   assert.deepEqual(issuance.body, { repositories: [ENV.GITHUB_REPO], permissions: { contents: 'write', actions: 'read' } });
