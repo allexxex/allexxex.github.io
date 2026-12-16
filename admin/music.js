@@ -267,7 +267,7 @@ window.createMusicEditor = function createMusicEditor({ api, changed }) {
     }
     const actions=node('div','music-between');
     actions.append(button('从歌单移除',()=>{
-      if(!confirm('从首页歌单移除《'+t.title+'》？'+(preview?'已保存的本机文件会保留。':'已上传的文件仍会保留在公开 GitHub 仓库。')))return;
+      if(!confirm('从首页歌单移除《'+t.title+'》？'+(preview?'保存后才会应用到本机歌单，已保存的本机文件会保留。':'点击「保存配置」后，GitHub 仓库当前版本会删除对应歌词和不再使用的音频、封面。共享文件和 Git 历史会保留。')))return;
       release(t.audioUrl);release(t.coverUrl);cfg.tracks=cfg.tracks.filter(row=>row!==t);
       if(cfg.first===t.id)cfg.first=cfg.tracks[0]?.id||'';
       active='';changed();render();
@@ -319,7 +319,7 @@ window.createMusicEditor = function createMusicEditor({ api, changed }) {
     storage=Boolean(hasStore)&&!storageIssue;
     cfg=config.music??={enabled:false,mode:'list',showLyrics:true,volume:30,first:'',tracks:[]};
     $('music-caption').textContent=preview?'本机预览 · 歌单与音频只保留在本机预览服务内，不会写入 GitHub 或发布到线上。':'保存时，音频与封面写入公开 GitHub 仓库，歌词保存在配置中。发布完成后，访客可播放歌单。';
-    $('storage-hint').textContent=storageIssue || (preview?'仅在本机试听；保存后可在本机主页查看。':'请只选择可公开分享的文件。移出歌单后，文件仍保留在仓库。未保存的文件需在刷新后重新选择。');
+    $('storage-hint').textContent=storageIssue || (preview?'仅在本机试听，保存后可在本机主页查看。':'请只上传可公开分享的文件。移除或替换后保存，会清理仓库中不再使用的音频和封面。共享文件和 Git 历史会保留。');
     for (const [id,key] of [['music-enabled','enabled'],['music-lyrics','showLyrics'],['music-volume','volume'],['music-mode','mode']]) {
       const input=$(id),toggle=input.type==='checkbox';
       if(toggle)input.checked=cfg[key];else input.value=cfg[key];
@@ -355,5 +355,5 @@ window.createMusicEditor = function createMusicEditor({ api, changed }) {
       } catch(err){message(err.message,true);throw err;}
     }
   }
-  return {mount,validate,upload,saved(){message(preview?'已更新本机预览。':'已保存到 GitHub，请等待主页发布。');render();}};
+  return {mount,validate,upload,saved(){message(preview?'已更新本机预览。':'歌单已保存到 GitHub，请等待主页发布。');render();}};
 };

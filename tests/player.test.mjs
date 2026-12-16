@@ -7,8 +7,8 @@ const source = await readFile(new URL('../web/player.js', import.meta.url), 'utf
 const audioUrl = id => `https://media.example.test/media/track-${id}.mp3`;
 const song = (id, extra = {}) => ({ id: `l${id}`, title: `Track ${id}`, artist: 'Artist', audioUrl: audioUrl(id), lyrics: '[00:01.00]Line one', ...extra });
 
-function harness(tracks, options = {}) {
-  const created = [], playResults = [], timers = new Map();
+function harness(tracks, options = {}, initialPlayResults = []) {
+  const created = [], playResults = initialPlayResults.slice(), timers = new Map();
   let timerId = 0;
   class Element {
     constructor(tag) {
@@ -66,18 +66,17 @@ function harness(tracks, options = {}) {
     audio: () => created.filter(node => node.tagName === 'AUDIO'), panel: () => host.querySelector('.tm-player') };
 }
 
-function setup(t, tracks, options) { const h = harness(tracks, options); t.after(() => h.instance?.destroy()); return h; }
+function setup(t, tracks, options, initialPlayResults) { const h = harness(tracks, options, initialPlayResults); t.after(() => h.instance?.destroy()); return h; }
 function assertPlaying(h, value) {
   assert.equal(h.panel().classList.contains('tm-playing'), value);
   assert.equal(h.get('.tm-play').getAttribute('aria-pressed'), String(value));
 }
 
-test('uploaded audio waits for a click and reports playback only after a media event', t => {
-  const h = setup(t, [song(123456)]);
-  assert.equal(h.audio().length, 0);
+test('the preferred track attempts audible autoplay once and waits for a real playing event', t => {
+  const h = setup(t, [song(123), song(123456)], { first: 'l123456' });
+  assert.equal(h.audio().length, 1);
   assert.equal(h.created.some(node => node.tagName === 'IFRAME'), false);
   assert.equal(h.get('.tm-play').disabled, false);
-  h.get('.tm-play').click();
   const audio = h.audio()[0];
   assert.ok(audio);
   assert.equal(audio.src, audioUrl(123456));
@@ -90,12 +89,38 @@ test('uploaded audio waits for a click and reports playback only after a media e
   assert.equal(h.created.some(node => node.tagName === 'IFRAME'), false);
 });
 
+test('blocked autoplay stops loading and waits for an explicit play click', async t => {
+  const refused = Promise.reject(Object.assign(new Error('Blocked'), { name: 'NotAllowedError' }));
+  const h = setup(t, [song(123)], {}, [refused]);
+  await Promise.resolve(); await Promise.resolve();
+  assertPlaying(h, false);
+  assert.equal(h.panel().classList.contains('tm-loading'), false);
+  assert.equal(h.get('.tm-play').disabled, false);
+  assert.equal(h.get('.tm-message').hidden, false);
+  assert.equal(h.get('.tm-message').classList.contains('tm-error'), false);
+  assert.equal(h.audio().length, 1);
+  assert.equal(h.audio()[0].parentNode, null);
+  h.get('.tm-play').click();
+  assert.equal(h.audio().length, 2);
+  h.audio().at(-1).emit('playing'); assertPlaying(h, true);
+});
+
+test('manual pause after autoplay stays paused until the next play click', async t => {
+  const h = setup(t, [song(123)]), audio = h.audio()[0];
+  audio.emit('playing'); h.get('.tm-play').click();
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(audio.paused, true); assert.equal(audio.playCalls, 1);
+  assertPlaying(h, false);
+  audio.emit('playing'); assert.equal(audio.paused, true); assertPlaying(h, false);
+  h.get('.tm-play').click(); assert.equal(audio.playCalls, 2);
+  audio.emit('playing'); assertPlaying(h, true);
+});
+
 test('timed lyrics highlight from media time and select the delayed timestamp', t => {
   const h = setup(t, [song(123, { lyrics: '[00:01.00]First line\n[00:05.50]Second line\n[00:09.00]Third line', offset: 500 })]);
   const rows = h.all('.tm-lyric-row');
   assert.equal(rows.length, 3);
   assert.equal(h.get('.tm-lyrics').hidden, false);
-  h.get('.tm-play').click();
   const audio = h.audio()[0];
   audio.duration = 120; audio.readyState = 1; audio.seekable.length = 1; audio.emit('loadedmetadata');
   audio.currentTime = 1.4; audio.emit('timeupdate');
@@ -119,7 +144,6 @@ test('plain lyrics preserve line breaks and do not create seek buttons', t => {
   assert.equal(box.textContent, lyrics);
   assert.equal(box.querySelectorAll('button').length, 0);
   assert.equal(h.all('.tm-lyric-row').length, 0);
-  h.get('.tm-play').click();
   const audio = h.audio()[0]; audio.emit('playing'); audio.currentTime = 12; audio.emit('timeupdate');
   assert.equal(box.textContent, lyrics);
   assertPlaying(h, true);
@@ -127,7 +151,6 @@ test('plain lyrics preserve line breaks and do not create seek buttons', t => {
 
 test('a media error leaves a retryable control and a fresh audio request', t => {
   const h = setup(t, [song(123)]);
-  h.get('.tm-play').click();
   const failed = h.audio()[0]; assert.ok(failed);
   failed.error = { code: 4 }; failed.emit('error');
   assertPlaying(h, false);
@@ -143,7 +166,6 @@ test('a media error leaves a retryable control and a fresh audio request', t => 
 
 test('changing tracks releases the old audio and ignores its late events', t => {
   const h = setup(t, [song(123), song(456, { audioUrl: 'https://media.example.test/second.ogg' })]);
-  h.get('.tm-play').click();
   const old = h.audio()[0]; assert.ok(old); old.emit('playing');
   h.all('.tm-queue-item')[1].click();
   const current = h.audio().at(-1);
@@ -159,10 +181,9 @@ test('changing tracks releases the old audio and ignores its late events', t => 
 });
 
 test('a rejected play promise from the previous track cannot stop the current track', async t => {
-  const h = setup(t, [song(123), song(456)]);
   let rejectOld;
-  h.playResults.push(new Promise((_, reject) => { rejectOld = reject; }));
-  h.get('.tm-play').click();
+  const oldPlay = new Promise((_, reject) => { rejectOld = reject; });
+  const h = setup(t, [song(123), song(456)], {}, [oldPlay]);
   assert.ok(h.audio()[0]);
   h.all('.tm-queue-item')[1].click();
   const current = h.audio().at(-1);
@@ -179,7 +200,6 @@ test('disabled lyrics remain safe through metadata, playback, progress and track
   const h = setup(t, [song(123), song(456, { lyrics: 'First plain line\nSecond plain line' })], { showLyrics: false });
   assert.equal(h.all('.tm-lyric-row').length, 0);
   assert.equal(h.get('.tm-lyrics').hidden, true);
-  h.get('.tm-play').click();
   const first = h.audio()[0]; assert.ok(first);
   first.duration = 120; first.readyState = 1; first.emit('loadedmetadata');
   first.emit('playing'); first.currentTime = 12; first.emit('timeupdate');

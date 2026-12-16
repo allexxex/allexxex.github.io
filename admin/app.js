@@ -186,7 +186,8 @@
       if (!result.ok || !result.sha) throw new Error('保存结果不完整，暂未确认是否写入。草稿已保留，请读取远端配置核对。');
       state.sha = result.sha; state.dirty = false; clearDraft(); state.actionAt = Date.now(); $('queued-note').hidden = false;
       music.saved();
-      notify(state.preview ? '配置已保存到本机预览。' : '配置已写入 GitHub。线上页面将在发布任务完成后更新；下方显示最近一次任务状态。');
+      const removed = result.removedFiles ? '已清理 ' + result.removedFiles + ' 个不再使用的媒体文件。' : '';
+      notify(state.preview ? '配置已保存到本机预览。' : '配置已写入 GitHub。' + removed + '发布完成后主页会自动更新。');
       refreshStatus();
     } catch (error) {
       if (error.status === 409 || error.code === 'CONFIG_CONFLICT') { persistDraft(); $('draft-notice').hidden = false; $('draft-message').textContent = '远端配置已更新，本次没有覆盖远端。你的草稿仍保留；可先下载草稿，再读取远端配置并重新应用更改。'; notify(error.message || '配置版本冲突，请核对远端内容。', 'warning'); }

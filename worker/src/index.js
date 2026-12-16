@@ -379,6 +379,79 @@ export function createApp({ fetchImpl = (...args) => fetch(...args), now = () =>
     }
     return true;
   }
+  // Only names owned by the previously saved playlist are eligible for cleanup.
+  // Keep shared files even when a track is hidden or the player is disabled.
+  function removedMedia(env, previous, next) {
+    const prefix = new URL('media/', env.PUBLIC_SITE_URL.replace(/\/?$/, '/')).href;
+    const candidates = new Map();
+    for (const track of previous.music?.tracks || []) {
+      for (const url of [track.audioUrl, track.coverUrl]) {
+        if (!url?.startsWith(prefix)) continue;
+        const key = url.slice(prefix.length);
+        if (isMediaKey(key)) candidates.set(url, 'media/' + key);
+      }
+    }
+    const retain = value => {
+      if (!value) return;
+      try {
+        const url = new URL(value);
+        url.hash = url.search = '';
+        candidates.delete(url.href);
+      } catch { /* empty or non-URL field */ }
+    };
+    for (const track of next.music?.tracks || []) {
+      retain(track.audioUrl);
+      retain(track.coverUrl);
+    }
+    retain(next.profile.avatarUrl);
+    for (const link of next.profile.links) retain(link.url);
+    for (const project of Object.values(next.projects)) retain(project.coverUrl);
+    return [...candidates.values()];
+  }
+
+  async function commitRemoval(base, token, previousSha, content, paths) {
+    const conflict = () => fail(409, 'CONFIG_CONFLICT', '仓库已变动或分支规则阻止写入，请保留草稿并刷新后重试。');
+    const invalid = () => fail(502, 'INVALID_UPSTREAM_RESPONSE', 'GitHub 未能确认歌单变更，请刷新后检查。');
+    async function git(path, method = 'GET', body) {
+      const res = await api(base + '/git/' + path, token, { method, body });
+      if (res.status === 409 || res.status === 422) conflict();
+      requireOK(res);
+      return readJson(res);
+    }
+    // Pin reads to one immutable revision, then advance main only by fast-forward.
+    const parent = (await git('ref/heads/main')).object?.sha;
+    if (!validSha(parent)) invalid();
+    const treeSha = (await git('commits/' + parent)).tree?.sha;
+    if (!validSha(treeSha)) invalid();
+    async function list(sha) {
+      const data = await git('trees/' + sha + '?recursive=1');
+      if (data.truncated || !Array.isArray(data.tree)) invalid();
+      return new Map(data.tree.map(file => [file.path, file]));
+    }
+    const before = await list(treeSha);
+    if (before.get(CONFIG_PATH)?.sha !== previousSha) conflict();
+    const tree = [{ path: CONFIG_PATH, mode: '100644', type: 'blob', content }];
+    for (const path of paths) {
+      const file = before.get(path);
+      if (!file) continue;
+      if (file.type !== 'blob' || file.mode !== '100644' || !validSha(file.sha)) conflict();
+      tree.push({ path, type: 'blob', mode: '100644', sha: null });
+    }
+    const updated = await git('trees', 'POST', { base_tree: treeSha, tree });
+    if (!validSha(updated.sha)) invalid();
+    // GitHub can return only root entries for a tree with nested paths.
+    let sha = updated.tree?.find(item => item.path === CONFIG_PATH)?.sha;
+    if (!sha) sha = (await list(updated.sha)).get(CONFIG_PATH)?.sha;
+    if (!validSha(sha)) invalid();
+    const commit = await git('commits', 'POST', {
+      message: 'Update playlist and remove unused media', tree: updated.sha, parents: [parent],
+    });
+    if (!validSha(commit.sha)) invalid();
+    const ref = await git('refs/heads/main', 'PATCH', { sha: commit.sha, force: false });
+    if (ref.object?.sha !== commit.sha) invalid();
+    return json({ ok: true, sha, commitSha: commit.sha, commitUrl: commit.html_url, removedFiles: tree.length - 1 });
+  }
+
   async function route(request, env) {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/media/')) {
@@ -464,6 +537,8 @@ export function createApp({ fetchImpl = (...args) => fetch(...args), now = () =>
       if (body.sha !== current.sha) fail(409, 'CONFIG_CONFLICT', '配置已被修改。请保留当前草稿，刷新后再合并保存。');
       const content = JSON.stringify(validated, null, 2) + '\n';
       if (enc.encode(content).length > MAX_BODY_BYTES) fail(413, 'BODY_TOO_LARGE', '提交内容过大。');
+      const removed = removedMedia(env, current.config, validated);
+      if (removed.length) return commitRemoval(base, token, current.sha, content, removed);
       const response = await api(`${base}/contents/${CONFIG_PATH}`, token, {
         method: 'PUT', body: { message: 'Update personal site settings', content: b64(enc.encode(content)), sha: body.sha },
       });

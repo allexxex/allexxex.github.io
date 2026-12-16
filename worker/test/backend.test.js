@@ -360,6 +360,152 @@ test('installation tokens are reused while valid', async () => {
   assert.equal(calls.filter((call) => call.pathname.includes('access_tokens')).length, 1);
 });
 
+const MEDIA_A = `${'1'.repeat(64)}.mp3`;
+const MEDIA_B = `${'2'.repeat(64)}.png`;
+const HEAD_SHA = 'd'.repeat(40);
+const TREE_SHA = 'e'.repeat(40);
+const NEXT_TREE_SHA = 'f'.repeat(40);
+function mediaSong(id, audioUrl = `${ENV.PUBLIC_SITE_URL}media/${MEDIA_A}`, coverUrl = '') {
+  return { id, title: id, artist: '', audioUrl, coverUrl, duration: 1, lyrics: '', offset: 0 };
+}
+function withMusic(tracks) {
+  return { ...clone(CONFIG), music: { enabled: true, mode: 'list', showLyrics: true, volume: 30, first: tracks[0]?.id || '', tracks } };
+}
+function atomicBackend(previous, options = {}) {
+  return backend({ config: previous, fetchOverride: async (url, init, calls) => {
+    const method = init.method || 'GET';
+    if (url.pathname === `${BASE}/git/ref/heads/main`) return response({ object: { sha: HEAD_SHA } });
+    if (url.pathname === `${BASE}/git/commits/${HEAD_SHA}`) return response({ sha: HEAD_SHA, tree: { sha: TREE_SHA } });
+    if (url.pathname === `${BASE}/git/trees/${TREE_SHA}` && method === 'GET') {
+      assert.equal(url.searchParams.get('recursive'), '1');
+      return response({ sha: TREE_SHA, truncated: Boolean(options.truncated), tree: [
+        { path: 'content/site.json', type: 'blob', mode: '100644', sha: options.pinnedConflict ? NEW_SHA : SHA },
+        ...(options.missing ? [] : [MEDIA_A, MEDIA_B].map(key => ({ path: `media/${key}`, type: 'blob', mode: '100644', sha: SHA, size: 42 }))),
+      ] });
+    }
+    if (url.pathname === `${BASE}/git/trees` && method === 'POST') {
+      if (options.treeFailure) return response({ message: 'write failed' }, 500);
+      if (options.rootOnly) return response({ sha: NEXT_TREE_SHA, tree: [{ path: 'content', mode: '040000', type: 'tree', sha: '9'.repeat(40) }] }, 201);
+      return response({ sha: NEXT_TREE_SHA, tree: [{ path: 'content/site.json', mode: '100644', type: 'blob', sha: NEW_SHA }] }, 201);
+    }
+    if (url.pathname === `${BASE}/git/trees/${NEXT_TREE_SHA}` && method === 'GET') {
+      assert.equal(url.searchParams.get('recursive'), '1');
+      return response({ sha: NEXT_TREE_SHA, truncated: false, tree: [{ path: 'content/site.json', mode: '100644', type: 'blob', sha: NEW_SHA }] });
+    }
+    if (url.pathname === `${BASE}/git/commits` && method === 'POST') {
+      return response({ sha: COMMIT_SHA, html_url: `https://github.com/allexxex/allexxex.github.io/commit/${COMMIT_SHA}`, tree: { sha: NEXT_TREE_SHA } }, 201);
+    }
+    if (url.pathname === `${BASE}/git/refs/heads/main` && method === 'PATCH') {
+      if (options.refConflict) return response({ message: 'not a fast forward' }, 422);
+      return response({ ref: 'refs/heads/main', object: { sha: COMMIT_SHA } });
+    }
+    return undefined;
+  } });
+}
+
+test('removing the last local media reference updates config and deletes media in one fast-forward commit', async () => {
+  const previous = withMusic([mediaSong('one', undefined, `${ENV.PUBLIC_SITE_URL}media/${MEDIA_B}`)]);
+  const changed = withMusic([]);
+  const { app, calls } = atomicBackend(previous);
+  const result = await app.fetch(await writeRequest('/api/config', { config: changed, sha: SHA }), ENV);
+  assert.equal(result.status, 200);
+  const saved = await result.json();
+  assert.equal(saved.ok, true);
+  assert.equal(saved.sha, NEW_SHA);
+  assert.equal(saved.commitSha, COMMIT_SHA);
+  const tree = calls.find(call => call.pathname === `${BASE}/git/trees` && call.method === 'POST');
+  assert.ok(tree, 'must create one combined Git tree');
+  assert.equal(tree.body.base_tree, TREE_SHA);
+  const configEntry = tree.body.tree.find(entry => entry.path === 'content/site.json');
+  assert.deepEqual(JSON.parse(configEntry.content), JSON.parse(JSON.stringify(validateConfig(changed))));
+  assert.equal(configEntry.mode, '100644');
+  assert.equal(configEntry.type, 'blob');
+  assert.deepEqual(tree.body.tree.filter(entry => entry.sha === null).map(entry => entry.path).sort(), [`media/${MEDIA_A}`, `media/${MEDIA_B}`].sort());
+  const commit = calls.find(call => call.pathname === `${BASE}/git/commits` && call.method === 'POST');
+  assert.deepEqual(commit.body.parents, [HEAD_SHA]);
+  assert.equal(commit.body.tree, NEXT_TREE_SHA);
+  const refs = calls.filter(call => call.pathname === `${BASE}/git/refs/heads/main`);
+  assert.equal(refs.length, 1);
+  assert.deepEqual(refs[0].body, { sha: COMMIT_SHA, force: false });
+  assert.equal(calls.some(call => ['PUT', 'DELETE'].includes(call.method)), false, 'no separate config save or destructive delete request');
+  assert.ok(calls.some(call => call.pathname === `${BASE}/git/trees/${TREE_SHA}` && new URL(call.url).searchParams.get('recursive') === '1'), 'the old config and media must be confirmed in the pinned commit tree');
+});
+
+test('removing a song preserves media still referenced by another song and uses the original config API', async () => {
+  const previous = withMusic([mediaSong('one'), mediaSong('two')]);
+  const changed = withMusic([mediaSong('two')]);
+  const { app, calls } = atomicBackend(previous);
+  const result = await app.fetch(await writeRequest('/api/config', { config: changed, sha: SHA }), ENV);
+  assert.equal(result.status, 200);
+  assert.equal(calls.filter(call => call.method === 'PUT' && call.pathname === `${BASE}/contents/content/site.json`).length, 1);
+  assert.equal(calls.some(call => call.pathname.includes('/git/')), false);
+  assert.equal(calls.some(call => call.pathname.includes('/contents/media/')), false);
+});
+
+test('a root-only created tree resolves the nested config blob SHA with a recursive read', async () => {
+  const { app, calls } = atomicBackend(withMusic([mediaSong('one')]), { rootOnly: true });
+  const result = await app.fetch(await writeRequest('/api/config', { config: withMusic([]), sha: SHA }), ENV);
+  assert.equal(result.status, 200);
+  const saved = await result.json();
+  assert.equal(saved.sha, NEW_SHA);
+  assert.equal(saved.commitSha, COMMIT_SHA);
+  const reads = calls.filter(call => call.pathname === `${BASE}/git/trees/${NEXT_TREE_SHA}` && call.method === 'GET');
+  assert.equal(reads.length, 1);
+  assert.equal(new URL(reads[0].url).searchParams.get('recursive'), '1');
+  assert.equal(calls.filter(call => call.pathname === `${BASE}/git/refs/heads/main` && call.method === 'PATCH').length, 1);
+});
+
+test('third-party audio and covers never become repository deletion targets', async () => {
+  const previous = withMusic([mediaSong('external', `https://cdn.example.test/media/${MEDIA_A}`, `https://cdn.example.test/media/${MEDIA_B}`)]);
+  const { app, calls } = atomicBackend(previous);
+  const result = await app.fetch(await writeRequest('/api/config', { config: withMusic([]), sha: SHA }), ENV);
+  assert.equal(result.status, 200);
+  assert.equal(calls.filter(call => call.method === 'PUT' && call.pathname === `${BASE}/contents/content/site.json`).length, 1);
+  assert.equal(calls.some(call => call.pathname.includes('/git/') || call.pathname.includes('/contents/media/')), false);
+});
+
+test('an atomic removal preserves a shared audio while deleting only the unused cover', async () => {
+  const previous = withMusic([mediaSong('one', undefined, `${ENV.PUBLIC_SITE_URL}media/${MEDIA_B}`), mediaSong('two')]);
+  const { app, calls } = atomicBackend(previous);
+  const result = await app.fetch(await writeRequest('/api/config', { config: withMusic([mediaSong('two')]), sha: SHA }), ENV);
+  assert.equal(result.status, 200);
+  const tree = calls.find(call => call.pathname === `${BASE}/git/trees` && call.method === 'POST');
+  assert.ok(tree);
+  assert.deepEqual(tree.body.tree.filter(entry => entry.sha === null).map(entry => entry.path), [`media/${MEDIA_B}`]);
+});
+
+test('already missing media is not emitted as an invalid Git tree deletion', async () => {
+  const { app, calls } = atomicBackend(withMusic([mediaSong('one')]), { missing: true });
+  const result = await app.fetch(await writeRequest('/api/config', { config: withMusic([]), sha: SHA }), ENV);
+  assert.equal(result.status, 200);
+  const tree = calls.find(call => call.pathname === `${BASE}/git/trees` && call.method === 'POST');
+  if (tree) assert.equal(tree.body.tree.some(entry => entry.sha === null), false);
+});
+
+test('a config change at the pinned head prevents every atomic write', async () => {
+  const { app, calls } = atomicBackend(withMusic([mediaSong('one')]), { pinnedConflict: true });
+  const result = await app.fetch(await writeRequest('/api/config', { config: withMusic([]), sha: SHA }), ENV);
+  assert.equal(result.status, 409);
+  assert.equal(calls.some(call => call.pathname.startsWith(BASE) && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(call.method)), false);
+});
+
+test('atomic deletion never force-updates or retries a racing branch head', async () => {
+  const { app, calls } = atomicBackend(withMusic([mediaSong('one')]), { refConflict: true });
+  const result = await app.fetch(await writeRequest('/api/config', { config: withMusic([]), sha: SHA }), ENV);
+  assert.equal(result.status, 409);
+  const refs = calls.filter(call => call.pathname === `${BASE}/git/refs/heads/main`);
+  assert.equal(refs.length, 1);
+  assert.deepEqual(refs[0].body, { sha: COMMIT_SHA, force: false });
+  assert.equal(calls.some(call => ['PUT', 'DELETE'].includes(call.method)), false);
+});
+
+test('a failed combined tree leaves the branch and existing media untouched', async () => {
+  const { app, calls } = atomicBackend(withMusic([mediaSong('one')]), { treeFailure: true });
+  const result = await app.fetch(await writeRequest('/api/config', { config: withMusic([]), sha: SHA }), ENV);
+  assert.equal(result.status, 502);
+  assert.equal(calls.some(call => call.pathname === `${BASE}/git/commits` || call.pathname === `${BASE}/git/refs/heads/main` || ['PUT', 'DELETE'].includes(call.method)), false);
+});
+
 test('save writes exactly the allowlisted configuration path with the base SHA', async () => {
   const { app, calls } = backend();
   const changed = clone(CONFIG); changed.profile.bio = '<script>alert(1)</script> stays plain JSON text';

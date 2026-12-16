@@ -98,7 +98,7 @@
     let mode = ['list', 'shuffle', 'single'].includes(config.mode) ? config.mode : 'list';
     let audio = null, mediaBound = false, position = 0, pendingSeek = 0, activeLyric = -2, destroyed = false;
     let playing = false, pending = false, intent = 0, manualScrollUntil = 0, scrubbing = false, lastVolume = Number(volume.value) || 30;
-    let wantsPlayback = false, timeout, failed = false;
+    let wantsPlayback = false, timeout, failed = false, awaitingGesture = false;
     let lyricNodes = [], queueNodes = [], listenerCleanup = [];
     const currentTrack = () => tracks[index];
     const duration = () => audio && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : currentTrack().duration;
@@ -113,7 +113,8 @@
       lyricIcon.textContent = failed ? '!' : '♫';
       lyricMessage.textContent = failed ? '音频加载失败' : config.showLyrics === false ? '歌词显示已关闭' : '暂无歌词';
       play.replaceChildren(icon(playing || pending ? 'pause' : 'play'));
-      const label = pending ? '取消加载' : playing ? '暂停' : failed ? '重试播放' : '播放'; play.setAttribute('aria-label', label); play.title = label;
+      const label = pending ? '取消加载' : playing ? '暂停' : awaitingGesture ? '点击播放音乐' : failed ? '重试播放' : '播放'; play.setAttribute('aria-label', label); play.title = label;
+      ready.textContent = awaitingGesture ? '$ CLICK TO PLAY' : 'LISTEN AT YOUR PACE';
       play.setAttribute('aria-pressed', String(playing)); panel.classList.toggle('tm-playing', playing); panel.classList.toggle('tm-loading', pending);
       modeButton.textContent = labels[mode]; modeButton.setAttribute('aria-label', '播放模式：' + labels[mode] + '，点击切换'); modeButton.title = '播放模式：' + labels[mode];
       previous.disabled = next.disabled = tracks.length < 2;
@@ -149,7 +150,8 @@
       pendingSeek = position;
       releaseAudio();
       failed = reason !== 'permission';
-      const hint = reason === 'permission' ? '浏览器暂停了自动播放，请点击播放。' :
+      awaitingGesture = reason === 'permission';
+      const hint = reason === 'permission' ? '$ play · 浏览器已阻止自动播放，点击播放按钮开始。' :
         reason === 'timeout' ? '连接超时，请重试或切换歌曲。' : '可点击播放重试，或切换到下一首。';
       say(hint, failed); updateControls(); updateProgress();
     }
@@ -186,7 +188,7 @@
     function startPlayback() {
       if (destroyed || !currentTrack().audioUrl) return;
       if (audio?.error) { pendingSeek = position; releaseAudio(); }
-      failed = false; wantsPlayback = true; pending = true;
+      failed = false; awaitingGesture = false; wantsPlayback = true; pending = true;
       bindAudio(); const element = audio, token = ++intent;
       say('正在连接音频…'); watchLoading(); updateControls(); updateLyrics(true);
       const reject = (error) => {
@@ -214,7 +216,7 @@
     function selectTrack(nextValue, autoplay = false) {
       releaseAudio(); index = nextValue; position = pendingSeek = 0; activeLyric = -2; manualScrollUntil = 0; scrubbing = false; say('');
       const track = currentTrack(); title.textContent = track.title; artist.textContent = track.artist; artist.hidden = !track.artist;
-      failed = false;
+      failed = false; awaitingGesture = false;
       counter.textContent = String(index + 1).padStart(2, '0') + ' / ' + String(tracks.length).padStart(2, '0');
       image.onerror = () => { image.onerror = null; image.src = './assets/terminal-penguin.svg'; cover.classList.add('tm-pixel-cover'); };
       image.src = track.coverUrl || './assets/terminal-penguin.svg'; cover.classList.toggle('tm-pixel-cover', !track.coverUrl);
@@ -250,7 +252,8 @@
     panel.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !queue.hidden) { setQueue(false); queueButton.focus(); } });
     const pageHide = () => pausePlayback(); globalThis.addEventListener('pagehide', pageHide);
     if (overview) overview.hidden = true; host.classList.add('has-music'); host.setAttribute('aria-label', '音乐工作区'); host.append(panel);
-    selectTrack(index);
+    // A single audible attempt; browser refusal leaves an explicit user-controlled play button.
+    selectTrack(index, true);
     const instance = { destroy() { if (destroyed) return; destroyed = true; releaseAudio(); globalThis.removeEventListener('pagehide', pageHide); panel.remove(); host.classList.remove('has-music'); host.setAttribute('aria-label', '工作区概览'); if (overview) overview.hidden = false; instances.delete(host); } };
     instances.set(host, instance); return instance;
   }
