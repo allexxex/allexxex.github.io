@@ -134,6 +134,13 @@
     }
   }
   async function load() {
+    // Published small sites can mount the player without a second round trip.
+    const snapshot = $('site-snapshot');
+    if (snapshot) {
+      snapshot.remove();
+      try { renderData(JSON.parse(snapshot.textContent)); return; }
+      catch { /* The standalone data file is also used by live previews. */ }
+    }
     const state = $('load-state'); state.hidden = false; state.classList.remove('error'); state.replaceChildren(el('span', 'loading-dot'), el('span', '', '正在读取项目与主页信息…'));
     const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 15000);
     try { const response = await fetch('./data/site.json', { cache: 'no-cache', signal: controller.signal }); if (!response.ok) throw new Error('主页数据暂不可用（HTTP ' + response.status + '）。请稍后重试，或检查同步任务。'); const data = await response.json(); renderData(data); }

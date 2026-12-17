@@ -38,6 +38,15 @@ jobs:
           node-version: '24'
       - name: Test synchronization and backend behavior
         run: npm test
+      - name: Prepare audio encoder for published playlists
+        if: hashFiles('media/*') != ''
+        continue-on-error: true
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get -qq update
+            sudo apt-get -qq install --no-install-recommends -y ffmpeg
+          fi
+          ffmpeg -hide_banner -version
       - name: Synchronize public projects and build
         run: npm run build
         env:

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createSiteData, SyncError } from './sync.mjs';
+import { addAudioStreams } from './audio.mjs';
 
 const defaultRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const execFileAsync = promisify(execFile);
@@ -100,6 +101,7 @@ export async function buildSite({
   adminUrl = process.env.ADMIN_URL || '',
   token = process.env.GITHUB_TOKEN || '',
   fetchImpl = globalThis.fetch,
+  runEncoder,
   now = new Date(),
   commitSha
 } = {}) {
@@ -136,9 +138,19 @@ export async function buildSite({
           throw new SyncError(`Local music media SHA-256 does not match its filename: media/${file.key}.`);
         }
       }
+      await addAudioStreams(path.join(staging, 'media'), canonical, media, data.music?.tracks, runEncoder);
     }
     await mkdir(path.join(staging, 'data'), { recursive: true });
     await writeFile(path.join(staging, 'data', 'site.json'), `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+    // Use only the public payload. Escape the HTML parser's script delimiters
+    // even for repository descriptions and lyrics containing literal markup.
+    const snapshot = JSON.stringify(data).replaceAll('<', '\\u003c');
+    if (data.music?.tracks?.length && Buffer.byteLength(snapshot) <= 65536) {
+      const index = path.join(staging, 'index.html');
+      const html = await readFile(index, 'utf8');
+      await writeFile(index, html.replace('<!--site-snapshot-->', () =>
+        `<script type="application/json" id="site-snapshot">${snapshot}</script>`), 'utf8');
+    }
     // This timestamp belongs to the generated publication artifact. A successful HTTP
     // fetch of this file, with the expected SHA, is what confirms a live deployment.
     await writeFile(path.join(staging, 'deployment.json'), `${JSON.stringify({ commitSha: revision, builtAt: new Date(now).toISOString(), syncedAt: data.syncedAt }, null, 2)}\n`, 'utf8');

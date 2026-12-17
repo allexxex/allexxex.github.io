@@ -187,6 +187,24 @@ async function writePlaylist(root, music) {
 }
 const offlineBuild = (root, options = {}) => buildSite({ root, commitSha: 'a'.repeat(40), fetchImpl: async () => response([]), ...options });
 
+test('the public playlist snapshot safely round-trips literal markup and skips large payloads', async t => {
+  const root = await temporarySite(t);
+  await writeFile(path.join(root, 'web', 'index.html'), '<body><!--site-snapshot--></body>');
+  const music = localPlaylist('https://other.example/');
+  music.tracks[0].lyrics = '[00:02] </script><img src=x> $&';
+  await writePlaylist(root, music);
+  await offlineBuild(root);
+  const file = path.join(root, 'dist', 'index.html');
+  const html = await readFile(file, 'utf8');
+  assert.ok(!html.includes('<img'));
+  assert.deepEqual(JSON.parse(html.match(/id="site-snapshot">([^<]+)<\/script>/)[1]),
+    JSON.parse(await readFile(path.join(root, 'dist', 'data', 'site.json'), 'utf8')));
+  music.tracks[0].lyrics = '音'.repeat(25000);
+  await writePlaylist(root, music);
+  await offlineBuild(root);
+  assert.ok(!(await readFile(file, 'utf8')).includes('id="site-snapshot"'));
+});
+
 test('build copies only enabled referenced repository media as exact binary files', async t => {
   const root = await temporarySite(t);
   await mkdir(path.join(root, 'media'));
@@ -205,6 +223,66 @@ test('build copies only enabled referenced repository media as exact binary file
   assert.deepEqual(await readFile(path.join(root, 'dist', 'media', coverKey)), coverBytes);
   const output = JSON.parse(await readFile(path.join(root, 'dist', 'data', 'site.json'), 'utf8'));
   assert.deepEqual(output.music, music);
+});
+
+async function setupAudioBuild(t) {
+  const root = await temporarySite(t);
+  const siteUrl = 'https://allexxex.github.io/portfolio/';
+  const original = Buffer.alloc(512 * 1024, 42);
+  const hash = createHash('sha256').update(original).digest('hex');
+  const key = hash + '.mp3', lite = hash + '.128.mp3';
+  await mkdir(path.join(root, 'media'));
+  await writeFile(path.join(root, 'media', key), original);
+  const music = localPlaylist(siteUrl);
+  const track = { ...music.tracks[0], audioUrl: siteUrl + 'media/' + key, coverUrl: '' };
+  music.tracks = [track, { ...track, id: 'repeat' }, { ...track, id: 'other', audioUrl: 'https://external.example/music.mp3' }];
+  await writePlaylist(root, music);
+  const build = async runEncoder => {
+    await offlineBuild(root, { siteUrl, runEncoder });
+    return JSON.parse(await readFile(path.join(root, 'dist/data/site.json'), 'utf8')).music;
+  };
+  return { root, siteUrl, original, key, lite, music, build, output: path.join(root, 'dist/media') };
+}
+
+test('lighter audio uses one offline conversion per verified source and preserves original tracks', async t => {
+  const { root, siteUrl, original, key, lite, music, build, output } = await setupAudioBuild(t);
+  const calls = [];
+  const published = await build(async (binary, args, options) => {
+    calls.push({ binary, args, options });
+    await writeFile(args.at(-1), 'smaller file');
+  });
+  assert.equal(calls.length, 1);
+  const [{ args, options }] = calls;
+  const option = name => args[args.indexOf(name) + 1];
+  assert.equal(option('-protocol_whitelist'), 'file');
+  assert.equal(option('-f'), 'mp3');
+  assert.equal(path.basename(option('-i')), key);
+  assert.equal(option('-b:a'), '128k');
+  assert.equal(option('-ar'), '44100');
+  assert.equal(option('-ac'), '2');
+  assert.equal(option('-map_metadata'), '-1');
+  assert.equal(option('-write_xing'), '1');
+  assert.ok(options.timeout > 0 && options.timeout <= 60_000);
+  assert.equal(options.env.GITHUB_TOKEN, undefined);
+  const expected = structuredClone(music);
+  expected.tracks[0].streamUrl = expected.tracks[1].streamUrl = siteUrl + 'media/' + lite;
+  assert.deepEqual(published, expected);
+  assert.deepEqual(await readFile(path.join(output, key)), original);
+  assert.equal(await readFile(path.join(output, lite), 'utf8'), 'smaller file');
+  assert.deepEqual(await readdir(path.join(root, 'media')), [key]);
+  assert.deepEqual(JSON.parse(await readFile(path.join(root, 'content/site.json'), 'utf8')).music, music);
+});
+
+test('failed, empty or larger stream outputs are discarded without interrupting publication', async t => {
+  const { key, music, build, output, original } = await setupAudioBuild(t);
+  for (const result of ['failed', 'empty', 'larger']) {
+    const published = await build(async (_, args) => {
+      await writeFile(args.at(-1), result === 'larger' ? Buffer.alloc(original.length + 1) : result === 'failed' ? 'partial' : '');
+      if (result === 'failed') throw new Error('encoder timed out');
+    });
+    assert.deepEqual(published, music);
+    assert.deepEqual(await readdir(output), [key]);
+  }
 });
 
 test('disabled playlists and external media links do not copy repository media or require local files', async t => {

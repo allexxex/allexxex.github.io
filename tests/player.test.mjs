@@ -9,7 +9,7 @@ const song = (id, extra = {}) => ({ id: `l${id}`, title: `Track ${id}`, artist: 
 
 function harness(tracks, options = {}, initialPlayResults = []) {
   const created = [], playResults = initialPlayResults.slice(), timers = new Map();
-  let timerId = 0;
+  let timerId = 0, now = 100000;
   class Element {
     constructor(tag) {
       this.tagName = tag.toUpperCase(); this.children = []; this.parentNode = null;
@@ -26,10 +26,14 @@ function harness(tracks, options = {}, initialPlayResults = []) {
         this.paused = true; this.error = null; this.duration = NaN; this.currentTime = 0;
         this.readyState = 0; this.volume = 1; this.playCalls = 0; this.loadCalls = 0;
         this.seekable = { length: 0, start: () => 0, end: () => this.duration };
+        this.buffered = { length: 0, start: () => 0, end: () => 0 };
       }
       created.push(this);
     }
     get parentElement() { return this.parentNode; }
+    contains(node) { for (; node; node = node.parentNode) if (node === this) return true; return false; }
+    set src(url) { this.url = url; this.error = null; this.currentTime = 0; this.readyState = 0; }
+    get src() { return this.url; }
     set textContent(value) { this.replaceChildren(); this.text = String(value); }
     get textContent() { return this.text || this.children.map(child => child.textContent).join(''); }
     append(...nodes) { for (const node of nodes) { node.remove(); node.parentNode = this; this.children.push(node); } }
@@ -42,7 +46,14 @@ function harness(tracks, options = {}, initialPlayResults = []) {
     addEventListener(name, callback) { if (!this.events.has(name)) this.events.set(name, new Set()); this.events.get(name).add(callback); }
     removeEventListener(name, callback) { this.events.get(name)?.delete(callback); }
     emit(name, fields = {}) { for (const callback of [...(this.events.get(name) || [])]) callback({ type: name, target: this, ...fields }); }
-    click() { if (!this.disabled) this.emit('click'); }
+    click(fields = {}) {
+      if (this.disabled) return;
+      const path = [];
+      for (let n = this; n; n = n.parentNode) path.push(n);
+      const event = { target: this, composedPath: () => [...path, document], isTrusted: true, button: 0, ...fields };
+      document.emit('click', event);
+      for (const n of path) n.emit('click', event);
+    }
     querySelectorAll(selector) {
       const matches = node => selector.startsWith('.') ? node.classList.contains(selector.slice(1)) : selector.startsWith('#') ? node.id === selector.slice(1) : node.tagName.toLowerCase() === selector;
       return this.children.flatMap(node => [...(matches(node) ? [node] : []), ...node.querySelectorAll(selector)]);
@@ -54,15 +65,26 @@ function harness(tracks, options = {}, initialPlayResults = []) {
     pause() { const changed = !this.paused; this.paused = true; if (changed) this.emit('pause'); }
     load() { this.loadCalls++; }
   }
-  const document = { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), createTextNode: text => { const node = new Element('#text'); node.textContent = text; return node; } };
+  const document = Object.assign(new Element('#document'), { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag), createTextNode: text => { const node = new Element('#text'); node.textContent = text; return node; } });
+  document.body = new Element('body');
   const host = new Element('div'), overview = new Element('div'); overview.id = 'workspace-overview'; host.append(overview);
-  const schedule = callback => { const id = ++timerId; timers.set(id, callback); return id; };
+  const schedule = (callback, delay) => { const id = ++timerId; timers.set(id, { callback, at: now + delay }); return id; };
+  function advance(ms) {
+    const end = now + ms;
+    for (;;) {
+      const next = [...timers].sort((a, b) => a[1].at - b[1].at)[0];
+      if (!next || next[1].at > end) break;
+      timers.delete(next[0]); now = next[1].at; next[1].callback();
+    }
+    now = end;
+  }
   const context = vm.createContext({ document, URL, console, location: { hostname: 'example.test', origin: 'https://example.test' },
+    Date: { now: () => now }, performance: { now: () => now },
     setTimeout: schedule, clearTimeout: id => timers.delete(id), setInterval: schedule, clearInterval: id => timers.delete(id),
     addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: true }) });
   vm.runInContext(source, context, { filename: 'player.js' });
   const instance = context.TerminalMusic.mount(host, { enabled: true, volume: 30, mode: 'list', showLyrics: true, tracks, ...options });
-  return { host, created, playResults, instance, get: selector => host.querySelector(selector), all: selector => host.querySelectorAll(selector),
+  return { host, created, playResults, instance, document, advance, get: selector => host.querySelector(selector), all: selector => host.querySelectorAll(selector),
     audio: () => created.filter(node => node.tagName === 'AUDIO'), panel: () => host.querySelector('.tm-player') };
 }
 
@@ -89,9 +111,12 @@ test('the preferred track attempts audible autoplay once and waits for a real pl
   assert.equal(h.created.some(node => node.tagName === 'IFRAME'), false);
 });
 
-test('blocked autoplay stops loading and waits for an explicit play click', async t => {
-  const refused = Promise.reject(Object.assign(new Error('Blocked'), { name: 'NotAllowedError' }));
-  const h = setup(t, [song(123)], {}, [refused]);
+const refused = () => Promise.reject(Object.assign(new Error('Blocked'), { name: 'NotAllowedError' }));
+const streamBase = 'https://example.test/media/' + 'a'.repeat(64);
+const optimized = song(123, { audioUrl: streamBase + '.mp3', streamUrl: streamBase + '.128.mp3' });
+
+test('blocked autoplay preloads and starts synchronously on the first trusted page click only', async t => {
+  const h = setup(t, [song(123)], {}, [refused()]);
   await Promise.resolve(); await Promise.resolve();
   assertPlaying(h, false);
   assert.equal(h.panel().classList.contains('tm-loading'), false);
@@ -99,10 +124,90 @@ test('blocked autoplay stops loading and waits for an explicit play click', asyn
   assert.equal(h.get('.tm-message').hidden, false);
   assert.equal(h.get('.tm-message').classList.contains('tm-error'), false);
   assert.equal(h.audio().length, 1);
-  assert.equal(h.audio()[0].parentNode, null);
-  h.get('.tm-play').click();
-  assert.equal(h.audio().length, 2);
-  h.audio().at(-1).emit('playing'); assertPlaying(h, true);
+  const audio = h.audio()[0];
+  assert.equal(audio.preload, 'auto');
+  assert.equal(audio.src, audioUrl(123));
+  assert.match(h.get('.tm-message').textContent, /点击页面任意位置/);
+  h.document.body.click({ isTrusted: false });
+  h.document.body.click({ button: 2 });
+  assert.equal(audio.playCalls, 1);
+  h.document.body.click({ pointerType: 'touch' });
+  assert.equal(audio.playCalls, 2);
+  assert.equal(h.audio().length, 1);
+  audio.emit('playing'); assertPlaying(h, true);
+  h.get('.tm-play').click(); h.document.body.click();
+  assert.equal(audio.playCalls, 2);
+  assertPlaying(h, false);
+});
+
+test('player controls handle their own clicks without triggering page playback twice', async t => {
+  const h = setup(t, [song(123)], {}, [refused()]);
+  await Promise.resolve();
+  const audio = h.audio()[0];
+  h.get('.tm-volume').querySelector('svg').click();
+  h.get('.tm-volume').querySelector('input').click();
+  assert.equal(audio.playCalls, 1);
+  h.get('.tm-play').querySelector('svg').click();
+  assert.equal(audio.playCalls, 2);
+  audio.emit('playing'); assertPlaying(h, true);
+});
+
+test('the page listener is removed after destruction or a second refusal', async t => {
+  const h = setup(t, [song(123)], {}, [refused()]);
+  await Promise.resolve();
+  h.instance.destroy();
+  h.document.body.click();
+  assert.equal(h.document.events.get('click')?.size || 0, 0);
+  assert.equal(h.audio()[0].playCalls, 1);
+  const other = setup(t, [song(456)], {}, [refused(), refused()]);
+  await Promise.resolve();
+  other.document.body.click();
+  await Promise.resolve();
+  other.document.body.click();
+  assert.equal(other.audio().reduce((n, audio) => n + audio.playCalls, 0), 2);
+  assert.equal(other.document.events.get('click')?.size || 0, 0);
+});
+
+test('a stream error switches to the original once, reusing the element and position', t => {
+  const h = setup(t, [optimized]), audio = h.audio()[0];
+  assert.equal(audio.src, optimized.streamUrl);
+  audio.emit('playing'); audio.currentTime = 14; audio.emit('timeupdate');
+  audio.error = { code: 2 }; audio.emit('error');
+  assert.equal(h.audio().length, 1);
+  assert.equal(audio.src, optimized.audioUrl);
+  assert.equal(audio.playCalls, 2);
+  audio.readyState = 1; audio.duration = 100; audio.emit('loadedmetadata');
+  assert.equal(audio.currentTime, 14);
+  audio.error = { code: 2 }; audio.emit('error');
+  h.advance(60000);
+  assert.equal(audio.playCalls, 2);
+  assertPlaying(h, false);
+});
+
+test('a growing buffer extends the timeout but identical progress cannot stall playback forever', t => {
+  const h = setup(t, [optimized]), audio = h.audio()[0];
+  const starting = h.get('.tm-message').textContent;
+  h.advance(4100);
+  assert.notEqual(h.get('.tm-message').textContent, starting);
+  h.advance(11000);
+  audio.buffered = { length: 1, start: () => 0, end: () => 2 };
+  audio.emit('progress');
+  h.advance(15000); audio.emit('progress');
+  assert.equal(audio.src, optimized.streamUrl);
+  h.advance(5100);
+  assert.equal(audio.src, optimized.audioUrl);
+  assert.equal(audio.playCalls, 2);
+  h.get('.tm-play').click(); h.advance(60000);
+  assert.equal(audio.playCalls, 2);
+});
+
+test('cancelling a slow start prevents fallback and later page clicks cannot restart it', t => {
+  const h = setup(t, [optimized]), audio = h.audio()[0];
+  h.get('.tm-play').click(); h.advance(60000);
+  audio.emit('error'); h.document.body.click();
+  assert.equal(audio.playCalls, 1);
+  assert.equal(h.audio().length, 1);
+  assertPlaying(h, false);
 });
 
 test('manual pause after autoplay stays paused until the next play click', async t => {

@@ -13,6 +13,13 @@
     } catch (_) {}
     return '';
   }
+  function streamFor(track) {
+    const source = mediaUrl(track.audioUrl), stream = mediaUrl(track.streamUrl);
+    // Only accept a build-generated sibling of the corresponding site upload.
+    if (!stream || !source || new URL(source).origin !== globalThis.location?.origin) return '';
+    const match = source.match(/^(https:\/\/[^?#]+\/media\/[a-f0-9]{64})\.(?:mp3|m4a|ogg|flac|aac|wav)$/);
+    return match && stream === match[1] + '.128.mp3' ? stream : '';
+  }
   function parseLyrics(value, offset = 0) {
     if (typeof value !== 'string') return [];
     let lrcOffset = 0;
@@ -56,7 +63,7 @@
       id: typeof track.id === 'string' ? track.id : String(index),
       title: typeof track.title === 'string' && track.title.trim() ? track.title : '未命名曲目',
       artist: typeof track.artist === 'string' ? track.artist : '',
-      audioUrl: mediaUrl(track.audioUrl), coverUrl: mediaUrl(track.coverUrl),
+      audioUrl: mediaUrl(track.audioUrl), streamUrl: streamFor(track), coverUrl: mediaUrl(track.coverUrl),
       lyricText: config.showLyrics !== false && typeof track.lyrics === 'string' ? track.lyrics.trim() : '',
       duration: Number.isFinite(track.duration) && track.duration > 0 ? track.duration : 0,
       lyrics: config.showLyrics === false ? [] : parseLyrics(track.lyrics, track.offset)
@@ -98,7 +105,8 @@
     let mode = ['list', 'shuffle', 'single'].includes(config.mode) ? config.mode : 'list';
     let audio = null, mediaBound = false, position = 0, pendingSeek = 0, activeLyric = -2, destroyed = false;
     let playing = false, pending = false, intent = 0, manualScrollUntil = 0, scrubbing = false, lastVolume = Number(volume.value) || 30;
-    let wantsPlayback = false, timeout, failed = false, awaitingGesture = false;
+    let wantsPlayback = false, timeout, slowTimer, failed = false, awaitingGesture = false;
+    let useOriginal = false, bufferedUntil = 0, allowPageClick = true;
     let lyricNodes = [], queueNodes = [], listenerCleanup = [];
     const currentTrack = () => tracks[index];
     const duration = () => audio && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : currentTrack().duration;
@@ -108,7 +116,7 @@
       const track = currentTrack(), labels = { list: '顺序', shuffle: '随机', single: '单曲' };
       const labelType = !track.lyricText ? '' : lyricNodes.length ? ' · 同步歌词' : ' · 文本歌词';
       sourceLabel.textContent = '本地音乐' + labelType;
-      lyricsBox.hidden = !track.lyricText || failed;
+      lyricsBox.hidden = !track.lyricText;
       lyricEmpty.hidden = !lyricsBox.hidden;
       lyricIcon.textContent = failed ? '!' : '♫';
       lyricMessage.textContent = failed ? '音频加载失败' : config.showLyrics === false ? '歌词显示已关闭' : '暂无歌词';
@@ -139,41 +147,86 @@
       seek.max = String(end || 1); if (!scrubbing) seek.value = String(clamp(position, 0, end || 0));
       seek.setAttribute('aria-valuetext', clock(position) + ' / ' + (end ? clock(end) : '时长未知')); paintRange(seek); updateLyrics();
     }
+    function clearLoading() {
+      clearTimeout(timeout); clearTimeout(slowTimer);
+    }
+    function disarmPageClick() {
+      document.removeEventListener('click', onPageClick, true);
+      awaitingGesture = false;
+    }
+    function onPageClick(event) {
+      if (!awaitingGesture || destroyed || !event.isTrusted || (event.button ?? 0) !== 0) return;
+      // A click on a transport or volume control belongs to that control alone.
+      const path = event.composedPath?.() || [];
+      if ([play, previous, next, volumeRow, queueList].some(node =>
+        path.includes(node) || node.contains(event.target))) return;
+      // Stay inside the original event. An async request here can lose activation.
+      startPlayback();
+    }
     function releaseAudio() {
-      clearTimeout(timeout); wantsPlayback = false;
+      clearLoading(); disarmPageClick(); wantsPlayback = false;
       intent++; listenerCleanup.forEach((remove) => remove()); listenerCleanup = [];
       if (audio) { audio.pause(); audio.removeAttribute('src'); audio.load(); audio.remove(); audio = null; }
-      mediaBound = false; playing = pending = false;
+      bufferedUntil = 0; mediaBound = false; playing = pending = false;
     }
     function playbackFailed(reason) {
       if (!wantsPlayback) return;
       pendingSeek = position;
+      if (reason === 'permission') {
+        // Keep the same media element and its buffered data until the first tap.
+        clearLoading(); intent++; wantsPlayback = playing = pending = failed = false;
+        if (allowPageClick) {
+          awaitingGesture = true;
+          document.addEventListener('click', onPageClick, true);
+        }
+        if (audio && !globalThis.navigator?.connection?.saveData) audio.preload = 'auto';
+        say(awaitingGesture ? '$ play · 点击页面任意位置播放' : '请点击播放按钮开始。');
+        updateControls(); updateProgress();
+        return;
+      }
+      if (currentTrack().streamUrl && !useOriginal) {
+        useOriginal = true; mediaBound = false; bufferedUntil = 0;
+        startPlayback('正在切换到原音频…');
+        return;
+      }
       releaseAudio();
-      failed = reason !== 'permission';
-      awaitingGesture = reason === 'permission';
-      const hint = reason === 'permission' ? '$ play · 浏览器已阻止自动播放，点击播放按钮开始。' :
-        reason === 'timeout' ? '连接超时，请重试或切换歌曲。' : '可点击播放重试，或切换到下一首。';
-      say(hint, failed); updateControls(); updateProgress();
+      failed = true; useOriginal = false;
+      say(reason === 'timeout' ? '缓冲超时，点击播放重试。' : '音频加载失败，点击播放重试。', true);
+      updateControls(); updateProgress();
     }
     function watchLoading() {
-      clearTimeout(timeout);
-      timeout = setTimeout(() => playbackFailed('timeout'), 12000);
+      clearLoading();
+      slowTimer = setTimeout(() => {
+        if (pending && wantsPlayback) say('网络较慢，正在缓冲…');
+      }, 4000);
+      timeout = setTimeout(() => playbackFailed('timeout'), 20000);
     }
     function prepareAudio() {
       if (audio || !currentTrack().audioUrl) return;
-      const element = make('audio'); element.preload = 'none'; element.hidden = true; element.volume = Number(volume.value) / 100;
+      const element = make('audio'); element.preload = 'metadata'; element.hidden = true; element.volume = Number(volume.value) / 100;
       audio = element; panel.append(element);
       const on = (event, callback) => { const handler = () => { if (!destroyed && audio === element) callback(); }; element.addEventListener(event, handler); listenerCleanup.push(() => element.removeEventListener(event, handler)); };
       on('loadedmetadata', () => {
+        if (pending && wantsPlayback) watchLoading();
         if (pendingSeek > 0) { try { element.currentTime = clamp(pendingSeek, 0, duration() || pendingSeek); } catch (_) { say('该音源暂不支持定位。', true); } }
         updateControls(); updateProgress();
+      });
+      on('progress', () => {
+        if (!pending || !wantsPlayback || !element.buffered?.length) return;
+        const end = element.buffered.end(element.buffered.length - 1);
+        if (end > bufferedUntil) {
+          bufferedUntil = end;
+          watchLoading();
+          say('正在缓冲 · ' + clock(end));
+        }
       });
       on('timeupdate', () => { if (!scrubbing) position = Math.max(0, element.currentTime || 0); updateProgress(); });
       on('durationchange', () => { updateProgress(); updateControls(); });
       on('canplay', updateControls);
       on('playing', () => {
         if (!wantsPlayback) { element.pause(); return; }
-        clearTimeout(timeout); playing = true; pending = false; say(''); updateControls();
+        clearLoading(); disarmPageClick(); allowPageClick = false;
+        playing = true; pending = false; say(''); updateControls();
       });
       on('waiting', () => {
         if (wantsPlayback && !element.paused && !pending) {
@@ -184,13 +237,24 @@
       on('ended', () => { if (!wantsPlayback) return; playing = pending = false; if (mode === 'single') { position = pendingSeek = 0; element.currentTime = 0; startPlayback(); } else selectTrack(nextIndex(1), true); });
       on('error', () => playbackFailed('media'));
     }
-    function bindAudio() { prepareAudio(); if (!audio || mediaBound) return; mediaBound = true; audio.src = currentTrack().audioUrl; }
-    function startPlayback() {
+    function bindAudio() {
+      prepareAudio();
+      if (!audio || mediaBound) return;
+      mediaBound = true;
+      const track = currentTrack();
+      audio.src = (!useOriginal && track.streamUrl) || track.audioUrl;
+    }
+    function startPlayback(status = '正在连接音频…') {
       if (destroyed || !currentTrack().audioUrl) return;
-      if (audio?.error) { pendingSeek = position; releaseAudio(); }
-      failed = false; awaitingGesture = false; wantsPlayback = true; pending = true;
+      if (awaitingGesture) allowPageClick = false;
+      disarmPageClick();
+      if (audio?.error && mediaBound) {
+        if (currentTrack().streamUrl) useOriginal = true;
+        mediaBound = false; bufferedUntil = 0;
+      }
+      failed = false; wantsPlayback = true; pending = true;
       bindAudio(); const element = audio, token = ++intent;
-      say('正在连接音频…'); watchLoading(); updateControls(); updateLyrics(true);
+      say(status); watchLoading(); updateControls(); updateLyrics(true);
       const reject = (error) => {
         if (destroyed || token !== intent || audio !== element) return;
         playbackFailed(error?.name === 'NotAllowedError' ? 'permission' : 'media');
@@ -199,6 +263,7 @@
     }
     function pausePlayback() {
       if (!wantsPlayback) return;
+      allowPageClick = false; disarmPageClick();
       if (pending) { pendingSeek = position; releaseAudio(); }
       else { intent++; wantsPlayback = false; audio?.pause(); playing = false; }
       say(''); updateControls();
@@ -214,6 +279,7 @@
       return (index + direction + tracks.length) % tracks.length;
     }
     function selectTrack(nextValue, autoplay = false) {
+      useOriginal = false;
       releaseAudio(); index = nextValue; position = pendingSeek = 0; activeLyric = -2; manualScrollUntil = 0; scrubbing = false; say('');
       const track = currentTrack(); title.textContent = track.title; artist.textContent = track.artist; artist.hidden = !track.artist;
       failed = false; awaitingGesture = false;
@@ -238,8 +304,8 @@
       row.addEventListener('click', () => selectTrack(i, true)); return row;
     }); queueList.append(...queueNodes);
     play.addEventListener('click', () => playing || pending ? pausePlayback() : startPlayback());
-    previous.addEventListener('click', () => { const continuePlaying = playing || pending; selectTrack(nextIndex(-1), continuePlaying); });
-    next.addEventListener('click', () => { const continuePlaying = playing || pending; selectTrack(nextIndex(1), continuePlaying); });
+    previous.addEventListener('click', () => selectTrack(nextIndex(-1), playing || pending || awaitingGesture));
+    next.addEventListener('click', () => selectTrack(nextIndex(1), playing || pending || awaitingGesture));
     modeButton.addEventListener('click', () => { mode = mode === 'list' ? 'shuffle' : mode === 'shuffle' ? 'single' : 'list'; updateControls(); });
     volume.addEventListener('input', () => { if (audio) audio.volume = Number(volume.value) / 100; if (Number(volume.value) > 0) lastVolume = Number(volume.value); updateControls(); });
     mute.addEventListener('click', () => { if (Number(volume.value) > 0) { lastVolume = Number(volume.value); volume.value = '0'; } else volume.value = String(lastVolume || 30); if (audio) audio.volume = Number(volume.value) / 100; updateControls(); });
@@ -252,7 +318,7 @@
     panel.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !queue.hidden) { setQueue(false); queueButton.focus(); } });
     const pageHide = () => pausePlayback(); globalThis.addEventListener('pagehide', pageHide);
     if (overview) overview.hidden = true; host.classList.add('has-music'); host.setAttribute('aria-label', '音乐工作区'); host.append(panel);
-    // A single audible attempt; browser refusal leaves an explicit user-controlled play button.
+    // Ask for audible playback once. A blocked attempt arms the first trusted click.
     selectTrack(index, true);
     const instance = { destroy() { if (destroyed) return; destroyed = true; releaseAudio(); globalThis.removeEventListener('pagehide', pageHide); panel.remove(); host.classList.remove('has-music'); host.setAttribute('aria-label', '工作区概览'); if (overview) overview.hidden = false; instances.delete(host); } };
     instances.set(host, instance); return instance;
