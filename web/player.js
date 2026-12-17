@@ -107,6 +107,7 @@
     let playing = false, pending = false, intent = 0, manualScrollUntil = 0, scrubbing = false, lastVolume = Number(volume.value) || 30;
     let wantsPlayback = false, timeout, slowTimer, failed = false, awaitingGesture = false;
     let useOriginal = false, bufferedUntil = 0, allowPageClick = true;
+    const remainingMotion = new Set(['mousemove', 'wheel']);
     let lyricNodes = [], queueNodes = [], listenerCleanup = [];
     const currentTrack = () => tracks[index];
     const duration = () => audio && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : currentTrack().duration;
@@ -122,7 +123,8 @@
       lyricMessage.textContent = failed ? '音频加载失败' : config.showLyrics === false ? '歌词显示已关闭' : '暂无歌词';
       play.replaceChildren(icon(playing || pending ? 'pause' : 'play'));
       const label = pending ? '取消加载' : playing ? '暂停' : awaitingGesture ? '点击播放音乐' : failed ? '重试播放' : '播放'; play.setAttribute('aria-label', label); play.title = label;
-      ready.textContent = awaitingGesture ? '$ CLICK TO PLAY' : 'LISTEN AT YOUR PACE';
+      ready.textContent = !awaitingGesture ? 'LISTEN AT YOUR PACE'
+        : remainingMotion.size === 2 ? '$ MOVE / SCROLL' : '$ CLICK TO PLAY';
       play.setAttribute('aria-pressed', String(playing)); panel.classList.toggle('tm-playing', playing); panel.classList.toggle('tm-loading', pending);
       modeButton.textContent = labels[mode]; modeButton.setAttribute('aria-label', '播放模式：' + labels[mode] + '，点击切换'); modeButton.title = '播放模式：' + labels[mode];
       previous.disabled = next.disabled = tracks.length < 2;
@@ -150,9 +152,28 @@
     function clearLoading() {
       clearTimeout(timeout); clearTimeout(slowTimer);
     }
-    function disarmPageClick() {
+    function disarmPageInput() {
       document.removeEventListener('click', onPageClick, true);
+      document.removeEventListener('mousemove', onPageMotion, true);
+      document.removeEventListener('wheel', onPageMotion, true);
       awaitingGesture = false;
+    }
+    function armPageInput() {
+      awaitingGesture = true;
+      document.addEventListener('click', onPageClick, true);
+      for (const type of remainingMotion) {
+        document.addEventListener(type, onPageMotion, { capture: true, passive: true });
+      }
+    }
+    function onPageMotion(event) {
+      if (!awaitingGesture || destroyed || !event.isTrusted || event.buttons || document.hidden) return;
+      if (event.type === 'wheel') {
+        if (event.ctrlKey || (!event.deltaX && !event.deltaY)) return;
+      } else if (!event.movementX && !event.movementY) return;
+      // Motion doesn't grant user activation. Try each signal at most once,
+      // keeping a real click available if the browser still requires it.
+      if (!remainingMotion.delete(event.type)) return;
+      startPlayback('正在连接音频…', true);
     }
     function onPageClick(event) {
       if (!awaitingGesture || destroyed || !event.isTrusted || (event.button ?? 0) !== 0) return;
@@ -164,7 +185,7 @@
       startPlayback();
     }
     function releaseAudio() {
-      clearLoading(); disarmPageClick(); wantsPlayback = false;
+      clearLoading(); disarmPageInput(); wantsPlayback = false;
       intent++; listenerCleanup.forEach((remove) => remove()); listenerCleanup = [];
       if (audio) { audio.pause(); audio.removeAttribute('src'); audio.load(); audio.remove(); audio = null; }
       bufferedUntil = 0; mediaBound = false; playing = pending = false;
@@ -173,12 +194,9 @@
       if (!wantsPlayback) return;
       pendingSeek = position;
       if (reason === 'permission') {
-        // Keep the same media element and its buffered data until the first tap.
+        // Keep the same element and buffered data through refused attempts.
         clearLoading(); intent++; wantsPlayback = playing = pending = failed = false;
-        if (allowPageClick) {
-          awaitingGesture = true;
-          document.addEventListener('click', onPageClick, true);
-        }
+        if (allowPageClick) armPageInput();
         if (audio && !globalThis.navigator?.connection?.saveData) audio.preload = 'auto';
         say(awaitingGesture ? '$ play · 点击页面任意位置播放' : '请点击播放按钮开始。');
         updateControls(); updateProgress();
@@ -225,7 +243,7 @@
       on('canplay', updateControls);
       on('playing', () => {
         if (!wantsPlayback) { element.pause(); return; }
-        clearLoading(); disarmPageClick(); allowPageClick = false;
+        clearLoading(); disarmPageInput(); allowPageClick = false;
         playing = true; pending = false; say(''); updateControls();
       });
       on('waiting', () => {
@@ -244,10 +262,10 @@
       const track = currentTrack();
       audio.src = (!useOriginal && track.streamUrl) || track.audioUrl;
     }
-    function startPlayback(status = '正在连接音频…') {
+    function startPlayback(status = '正在连接音频…', fromMotion = false) {
       if (destroyed || !currentTrack().audioUrl) return;
-      if (awaitingGesture) allowPageClick = false;
-      disarmPageClick();
+      if (awaitingGesture && !fromMotion) allowPageClick = false;
+      disarmPageInput();
       if (audio?.error && mediaBound) {
         if (currentTrack().streamUrl) useOriginal = true;
         mediaBound = false; bufferedUntil = 0;
@@ -263,7 +281,7 @@
     }
     function pausePlayback() {
       if (!wantsPlayback) return;
-      allowPageClick = false; disarmPageClick();
+      allowPageClick = false; disarmPageInput();
       if (pending) { pendingSeek = position; releaseAudio(); }
       else { intent++; wantsPlayback = false; audio?.pause(); playing = false; }
       say(''); updateControls();
@@ -318,7 +336,7 @@
     panel.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !queue.hidden) { setQueue(false); queueButton.focus(); } });
     const pageHide = () => pausePlayback(); globalThis.addEventListener('pagehide', pageHide);
     if (overview) overview.hidden = true; host.classList.add('has-music'); host.setAttribute('aria-label', '音乐工作区'); host.append(panel);
-    // Ask for audible playback once. A blocked attempt arms the first trusted click.
+    // Try on arrival. Only a permission refusal arms the page input listeners.
     selectTrack(index, true);
     const instance = { destroy() { if (destroyed) return; destroyed = true; releaseAudio(); globalThis.removeEventListener('pagehide', pageHide); panel.remove(); host.classList.remove('has-music'); host.setAttribute('aria-label', '工作区概览'); if (overview) overview.hidden = false; instances.delete(host); } };
     instances.set(host, instance); return instance;

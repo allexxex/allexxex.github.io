@@ -61,7 +61,11 @@ function harness(tracks, options = {}, initialPlayResults = []) {
     querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
     focus() {}
     scrollTo(options) { this.scrollTop = options.top; }
-    play() { this.playCalls++; this.paused = false; return playResults.length ? playResults.shift() : Promise.resolve(); }
+    play() {
+      this.playCalls++; this.paused = false;
+      const result = playResults.length ? playResults.shift() : Promise.resolve();
+      return typeof result === 'function' ? result() : result;
+    }
     pause() { const changed = !this.paused; this.paused = true; if (changed) this.emit('pause'); }
     load() { this.loadCalls++; }
   }
@@ -140,6 +144,65 @@ test('blocked autoplay preloads and starts synchronously on the first trusted pa
   assertPlaying(h, false);
 });
 
+const moveMouse = (h, fields = {}) => h.document.emit('mousemove', {
+  target: h.document.body, isTrusted: true, buttons: 0, movementX: 3, movementY: 0, ...fields,
+});
+const scrollWheel = (h, fields = {}) => h.document.emit('wheel', {
+  target: h.document.body, isTrusted: true, buttons: 0, deltaY: -100, deltaX: 0, ...fields,
+});
+function assertActivityRemoved(h) {
+  for (const event of ['mousemove', 'wheel', 'click']) {
+    assert.equal(h.document.events.get(event)?.size || 0, 0, event + ' should be disarmed');
+  }
+}
+
+for (const [name, trigger] of [['mouse movement', moveMouse], ['wheel scrolling', scrollWheel]]) {
+  test('trusted ' + name + ' starts once and cannot override a later pause', async t => {
+    const h = setup(t, [song(123)], {}, [refused()]);
+    await Promise.resolve();
+    const audio = h.audio()[0];
+    trigger(h); trigger(h);
+    assert.equal(audio.playCalls, 2);
+    audio.emit('playing');
+    assertActivityRemoved(h);
+    h.get('.tm-play').click();
+    moveMouse(h); scrollWheel(h); h.document.body.click();
+    assertPlaying(h, false);
+    assert.equal(audio.playCalls, 2);
+  });
+}
+
+test('rejected movement and scrolling each consume one attempt and leave the click available', async t => {
+  const h = setup(t, [song(123)], {}, [refused()]);
+  await Promise.resolve();
+  const audio = h.audio()[0];
+  h.playResults.push(refused);
+  moveMouse(h, { movementX: 0, movementY: -1 });
+  await Promise.resolve();
+  moveMouse(h);
+  assert.equal(audio.playCalls, 2);
+  h.playResults.push(refused);
+  scrollWheel(h, { deltaX: 5, deltaY: 0 });
+  await Promise.resolve();
+  scrollWheel(h); moveMouse(h);
+  assert.equal(audio.playCalls, 3);
+  h.document.body.click();
+  assert.equal(audio.playCalls, 4);
+  audio.emit('playing'); assertPlaying(h, true); assertActivityRemoved(h);
+});
+
+test('synthetic, motionless, zoom and drag events do not initiate playback', async t => {
+  const h = setup(t, [song(123)], {}, [refused()]);
+  await Promise.resolve();
+  moveMouse(h, { isTrusted: false }); scrollWheel(h, { isTrusted: false });
+  moveMouse(h, { movementX: 0 }); scrollWheel(h, { deltaY: 0 });
+  moveMouse(h, { buttons: 1 }); scrollWheel(h, { ctrlKey: true });
+  assert.equal(h.audio()[0].playCalls, 1);
+  h.get('.tm-play').click();
+  h.audio()[0].emit('playing');
+  assertActivityRemoved(h);
+});
+
 test('player controls handle their own clicks without triggering page playback twice', async t => {
   const h = setup(t, [song(123)], {}, [refused()]);
   await Promise.resolve();
@@ -156,8 +219,8 @@ test('the page listener is removed after destruction or a second refusal', async
   const h = setup(t, [song(123)], {}, [refused()]);
   await Promise.resolve();
   h.instance.destroy();
-  h.document.body.click();
-  assert.equal(h.document.events.get('click')?.size || 0, 0);
+  moveMouse(h); scrollWheel(h); h.document.body.click();
+  assertActivityRemoved(h);
   assert.equal(h.audio()[0].playCalls, 1);
   const other = setup(t, [song(456)], {}, [refused(), refused()]);
   await Promise.resolve();
